@@ -1,0 +1,337 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { Menu } from "@tauri-apps/api/menu";
+import { Button, Checkbox, DocumentBar, IconButton, Input, Select, Toolbar } from "@yoophi/app-kit-react";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@yoophi/app-kit-react/panels";
+import { ArrowLeft, ArrowRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, RefreshCw, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
+import { ago, approvedByMe, canApprove, clock, filters, groupings, inGroup, inPeriod, matches, periods, sections, status, statuses, type Filter, type Grouping, type Period, type PullRequest, type Status } from "../../entities/pull-request";
+import { bodyImages } from "../../entities/pull-request/images";
+import { useReviewAgent } from "../../features/agent-chat";
+import { AgentChat } from "./agent-chat";
+import { ApproveDialog } from "./approve-dialog";
+import type { Details } from "./pull-details";
+import { PullView } from "./pull-view";
+import { StatusBadge } from "./status-badge";
+import { activeTab, closeOthers, closeTab, follow, move, moveTab, noTabs, openTab, readdress, setView, shownIn, type Tab } from "./tabs";
+import "./review-requests.css";
+
+const mention = (pull: PullRequest) => ({ kind: "pr", id: pull.url, title: `${pull.repository.nameWithOwner}#${pull.number} ${pull.title}` });
+
+type Read = { pull?: PullRequest; details?: Details; loading: boolean; error: string };
+
+const groupingKey = "fluffy-github.grouping";
+
+const refreshEvery = 5 * 60_000;
+
+const widthKey = (panel: "list" | "chat") => `fluffy-github.${panel}-width`;
+const savedWidth = (panel: "list" | "chat", otherwise: number) => `${Number(localStorage.getItem(widthKey(panel))) || otherwise}px`;
+type PanelRef = Extract<ComponentProps<typeof ResizablePanel>["panelRef"], { current: unknown }>["current"];
+
+/** The set with the item added, or removed if it was there. */
+function toggled(set: ReadonlySet<string>, item: string) {
+  const next = new Set(set);
+  if (!next.delete(item)) next.add(item);
+  return next;
+}
+
+export function ReviewRequests() {
+  const [pulls, setPulls] = useState<PullRequest[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [wanted, setWanted] = useState<Status | "">("");
+  const [period, setPeriod] = useState<Period>("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [refreshed, setRefreshed] = useState("");
+  const [grouping, setGrouping] = useState(() => groupings.find(item => item.id === localStorage.getItem(groupingKey))?.id ?? "none");
+  const [widths] = useState(() => ({ list: savedWidth("list", 400), chat: savedWidth("chat", 380) }));
+  const listPanel = useRef<PanelRef>(null);
+  const chatPanel = useRef<PanelRef>(null);
+  const draggedTab = useRef(0);
+  /** Names of the closed sections. */
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  const [tabs, setTabs] = useState(noTabs);
+  /** What was last read about the opened pull requests, which need not be in the list. */
+  const [reads, setReads] = useState<Record<string, Read>>({});
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  /** Shows the checked ones whatever the filters say. */
+  const [onlyChecked, setOnlyChecked] = useState(false);
+  /** Those the user is asked about before they are approved. */
+  const [approving, setApproving] = useState<PullRequest[]>([]);
+  /** The attached ones the user took out of the next message, as `attachedKey`. Other ones are attached again. */
+  const [detached, setDetached] = useState("");
+  const [conversation, setConversation] = useState(0);
+  const agent = useReviewAgent(conversation);
+
+  async function refresh() {
+    setLoading(true);
+    try {
+      // Merged, closed and reviewed ones stay in the list for a day.
+      const since = `${new Date(Date.now() - 24 * 60 * 60_000).toISOString().slice(0, 19)}Z`;
+      setPulls(await invoke<PullRequest[]>("refresh", { since }));
+      setRefreshed(new Date().toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" }));
+      setError("");
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void refresh();
+    // The agent sorted something or wrote a document.
+    const stops = [
+      listen<PullRequest[]>("rows", event => setPulls(event.payload)),
+      // The agent picked some. A filter must not hide what it picked.
+      listen<string[]>("select", event => { setChecked(new Set(event.payload)); setOnlyChecked(true); }),
+    ];
+    return () => stops.forEach(stop => void stop.then(off => off()));
+  }, []);
+
+  // Counted from the end of the last refresh, whoever started it, so that two never run at once.
+  useEffect(() => {
+    if (loading) return;
+    const timer = setTimeout(() => void refresh(), refreshEvery);
+    return () => clearTimeout(timer);
+  }, [loading]);
+
+  const searched = pulls.filter(pull => matches(pull, query) && inPeriod(pull, period, from, to));
+  const found = searched.filter(pull => !wanted || status(pull) === wanted);
+  const picked = pulls.filter(pull => checked.has(pull.url));
+  const shown = onlyChecked && picked.length ? picked : found.filter(pull => inGroup(pull, filter));
+  const groups = grouping === "none" ? null : sections(shown, grouping);
+  const shownUrls = (groups ? groups.flatMap(({ pulls }) => pulls) : shown).map(pull => pull.url).join(" ");
+  const checkedUrls = picked.map(pull => pull.url).join(" ");
+  // For the agent's `read_sidebar`.
+  useEffect(() => {
+    void invoke("set_sidebar", { sidebar: { shown: shownUrls.split(" "), checked: checkedUrls.split(" ") } });
+  }, [shownUrls, checkedUrls]);
+  const tab = activeTab(tabs);
+  const opened = tab && shownIn(tab);
+  const find = (url: string) => pulls.find(pull => pull.url === url) ?? reads[url]?.pull;
+  const open = opened ? find(opened) : undefined;
+  // The checked ones, or else the one being read.
+  const attached = picked.length ? picked : open ? [open] : [];
+  const attachedKey = attached.map(pull => pull.url).join(" ");
+  const unsorted = pulls.filter(pull => inGroup(pull, "unsorted")).length;
+
+  /** Reads the pull request again and updates its row. */
+  const load = useCallback(async (url: string) => {
+    const set = (loading: boolean, error: string) => setReads(reads => ({ ...reads, [url]: { ...reads[url], loading, error } }));
+    set(true, "");
+    try {
+      const { pull, details, images } = await invoke<{ pull: PullRequest; details: Omit<Details, "images">; images: string }>("read_details", { url });
+      setPulls(pulls => pulls.map(item => item.url === pull.url ? { ...item, ...pull } : item));
+      set(false, "");
+      setReads(reads => ({ ...reads, [pull.url]: { pull, details: { ...details, images: bodyImages(images) }, loading: false, error: "" } }));
+      setTabs(tabs => readdress(tabs, url, pull.url));
+    } catch (reason) {
+      set(false, String(reason));
+    }
+  }, []);
+
+  const show = useCallback((url: string) => {
+    setTabs(tabs => openTab(tabs, url));
+    setDetached("");
+    void load(url);
+  }, [load]);
+
+  const followLink = useCallback((url: string, newTab: boolean) => {
+    if (newTab) return show(url);
+    setTabs(tabs => follow(tabs, url));
+    void load(url);
+  }, [load, show]);
+
+  function step(tab: Tab, by: 1 | -1) {
+    setTabs(tabs => move(tabs, by));
+    void load(tab.urls[tab.at + by]);
+  }
+
+  function approved(pull: PullRequest) {
+    setPulls(pulls => pulls.map(item => item.url === pull.url ? { ...item, ...pull } : item));
+    setReads(reads => reads[pull.url] ? { ...reads, [pull.url]: { ...reads[pull.url], pull } } : reads);
+    setChecked(checked => new Set([...checked].filter(url => url !== pull.url)));
+  }
+
+  const ask = (text: string, about: PullRequest[]) => void agent.submit(text, about.map(mention));
+  const write = (about: PullRequest[]) => ask("이 PR을 읽고 문서로 만들어 줘.", about);
+
+  function group(next: Grouping) {
+    setGrouping(next);
+    setClosed(new Set());
+    localStorage.setItem(groupingKey, next);
+  }
+
+  /** In pixels: a share of the window would be another width in a window of another size. */
+  function saveWidths() {
+    for (const [name, panel] of [["list", listPanel], ["chat", chatPanel]] as const) {
+      if (panel.current) localStorage.setItem(widthKey(name), String(Math.round(panel.current.getSize().inPixels)));
+    }
+  }
+
+  function choosePeriod(next: Period) {
+    setPeriod(next);
+    if (next !== "range" || from || to) return;
+    // WebKit shows today in an empty date field, which would look chosen. "sv" writes 2026-12-24.
+    const now = new Date();
+    setTo(now.toLocaleDateString("sv"));
+    setFrom(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7).toLocaleDateString("sv"));
+  }
+
+  function startTabDrag(button: number, id: number) {
+    if (button !== 0) return;
+    draggedTab.current = id;
+    window.addEventListener("pointerup", () => { draggedTab.current = 0; }, { once: true });
+  }
+
+  async function openTabMenu(id: number) {
+    draggedTab.current = 0; // The menu keeps the "pointerup" of a control-click.
+    const menu = await Menu.new({ items: [
+      { text: "현재 탭 닫기", action: () => setTabs(tabs => closeTab(tabs, id)) },
+      { text: "다른 탭 모두 닫기", enabled: tabs.list.length > 1, action: () => setTabs(tabs => closeOthers(tabs, id)) },
+    ] });
+    await menu.popup();
+  }
+
+  function page(tab: Tab) {
+    const url = shownIn(tab);
+    const pull = find(url);
+    const read = reads[url];
+    const nav = <div className="nav">
+      <IconButton aria-label="뒤로" title="뒤로" disabled={tab.at < 1} onClick={() => step(tab, -1)}><ArrowLeft size={16} /></IconButton>
+      <IconButton aria-label="앞으로" title="앞으로" disabled={tab.at >= tab.urls.length - 1} onClick={() => step(tab, 1)}><ArrowRight size={16} /></IconButton>
+    </div>;
+    if (pull) return <PullView pull={pull} details={read?.details} loading={!!read?.loading} error={read?.error ?? ""} refresh={() => void load(url)} approve={() => setApproving([pull])}
+      view={tab.view} setView={view => setTabs(tabs => setView(tabs, view))} nav={nav} openPull={followLink}
+      write={agent.agent && pulls.includes(pull) ? () => write([pull]) : undefined} />;
+    return <section className="document">
+      <header className="document-head">{nav}</header>
+      {read?.error ? <p className="error" role="alert">{read.error} <a href={url}>브라우저에서 열기</a></p> : <p className="list-empty">PR을 불러오는 중…</p>}
+    </section>;
+  }
+
+  const row = (pull: PullRequest) => (
+    <li key={pull.url} data-status={status(pull)} data-open={pull.url === opened || undefined} data-approved={approvedByMe(pull) || undefined}>
+      <Checkbox aria-label={`${pull.title} 선택`} checked={checked.has(pull.url)} onChange={() => setChecked(toggled(checked, pull.url))} />
+      <button type="button" aria-current={pull.url === opened || undefined} onClick={() => show(pull.url)}>
+        {pull.viewerCommented && <span className="list-commented" role="img" aria-label="내 댓글 있음" title="내 댓글 있음" />}
+        {pull.document && <span className="list-document" role="img" aria-label="문서 있음" title="문서 있음" />}
+        <span className="list-times">
+          <span title={ago(pull.createdAt)}>생성 {clock(pull.createdAt)}</span>
+          <span title={clock(pull.updatedAt)}>변경 {ago(pull.updatedAt)}</span>
+        </span>
+        <span className="list-title">{pull.title}</span>
+        <span className="list-meta">
+          <StatusBadge pull={pull} />
+          <span>{pull.repository.nameWithOwner.split("/")[1]}</span>
+          <span className="list-number">#{pull.number}</span>
+          <span className="list-author">{pull.author.login}</span>
+        </span>
+        {pull.sorted && <span className="list-note" data-group={pull.sorted.group}>{pull.sorted.note}</span>}
+      </button>
+    </li>
+  );
+
+  return (
+    <main className="reviews">
+      <DocumentBar>
+        <h1>리뷰 요청 <span>{pulls.filter(pull => pull.state === "OPEN").length}</span></h1>
+        <Toolbar aria-label="에이전트에게 맡기기">
+          <Button variant="outline" size="sm" disabled={!agent.agent || !unsorted}
+            onClick={() => ask("아직 분류하지 않은 PR을 모두 분류해 줘. 끝나면 지금 볼 것만 이유와 함께 알려 줘.", [])}>미분류 {unsorted}건 분류</Button>
+          <Button variant="outline" size="sm" disabled={!agent.agent || !attached.length} onClick={() => write(attached)}>문서 만들기</Button>
+          <Button variant="outline" size="sm" disabled={!agent.agent || !attached.length}
+            onClick={() => ask("이 PR의 리뷰 초안을 써 줘. 파일과 줄을 짚고, GitHub에는 아직 올리지 마.", attached)}>리뷰 초안</Button>
+          <Button size="sm" title={refreshed && `${refreshed}에 갱신함`} disabled={loading} onClick={() => void refresh()}>
+            <RefreshCw className={loading ? "spin" : undefined} />{loading ? "갱신 중…" : "갱신"}
+          </Button>
+        </Toolbar>
+      </DocumentBar>
+      <ResizablePanelGroup orientation="horizontal" className="reviews-panels" onLayoutChanged={(_, { isUserInteraction }) => { if (isUserInteraction) saveWidths(); }}>
+        <ResizablePanel id="list" panelRef={listPanel} defaultSize={widths.list} minSize="260px" groupResizeBehavior="preserve-pixel-size">
+          <section className="list" aria-label="PR 목록">
+            <div className="list-head">
+              <Input type="search" aria-label="PR 찾기" placeholder="제목, 저장소, 작성자" value={query} onChange={event => setQuery(event.target.value)} />
+              <div className="list-filters" role="group" aria-label="분류">
+                {filters.map(item => <button type="button" key={item.id} aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
+                  {item.label} <span>{found.filter(pull => inGroup(pull, item.id)).length}</span>
+                </button>)}
+              </div>
+              <div className="list-grouping">
+                <Select aria-label="상태" value={wanted} onChange={event => setWanted(event.target.value as Status | "")}>
+                  <option value="">모든 상태 {searched.length}</option>
+                  {statuses.map(item => <option key={item.id} value={item.id}>{item.label} {searched.filter(pull => status(pull) === item.id).length}</option>)}
+                </Select>
+                <Select aria-label="묶어 보기" value={grouping} onChange={event => group(event.target.value as Grouping)}>
+                  {groupings.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </Select>
+                <Select aria-label="기간" title="마지막 변경 시각 기준" value={period} onChange={event => choosePeriod(event.target.value as Period)}>
+                  {periods.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </Select>
+                {period === "range" && <div className="list-range" role="group" aria-label="날짜 선택">
+                  <Input type="date" aria-label="시작일" value={from} max={to} onChange={event => setFrom(event.target.value)} /> ~
+                  <Input type="date" aria-label="종료일" value={to} min={from} onChange={event => setTo(event.target.value)} />
+                </div>}
+                {groups && <>
+                  <Button variant="ghost" size="sm" disabled={groups.every(({ name }) => closed.has(name))}
+                    onClick={() => setClosed(new Set(groups.map(({ name }) => name)))}><ChevronsDownUp />모두 접기</Button>
+                  <Button variant="ghost" size="sm" disabled={!closed.size} onClick={() => setClosed(new Set())}><ChevronsUpDown />모두 펴기</Button>
+                </>}
+              </div>
+              {picked.length > 0 && <p className="list-picked">{picked.length}건 선택
+                <button type="button" aria-pressed={onlyChecked} onClick={() => setOnlyChecked(!onlyChecked)}>{onlyChecked ? "전체 목록 보기" : "선택한 것만 보기"}</button>
+                {picked.some(canApprove) && <button type="button" onClick={() => setApproving(picked.filter(canApprove))}>{picked.filter(canApprove).length}건 승인</button>}
+                <button type="button" onClick={() => { setChecked(new Set()); setOnlyChecked(false); }}>해제</button></p>}
+            </div>
+            {error && <p className="error" role="alert">{error}</p>}
+            <div className="list-rows">
+              {groups ? groups.map(({ name, pulls }) => (
+                <section key={name} aria-label={name}>
+                  <h2><button type="button" aria-expanded={!closed.has(name)} onClick={() => setClosed(toggled(closed, name))}>
+                    <ChevronRight size={14} aria-hidden="true" /><span>{name}</span> <span>{pulls.length}</span>
+                  </button></h2>
+                  {!closed.has(name) && <ul>{pulls.map(row)}</ul>}
+                </section>
+              )) : <ul>{shown.map(row)}</ul>}
+            </div>
+            {!shown.length && !error && <p className="list-empty">{loading ? "GitHub에서 불러오는 중…" : pulls.length ? "조건에 맞는 PR이 없습니다." : "리뷰를 기다리는 PR이 없습니다."}</p>}
+          </section>
+        </ResizablePanel>
+        <ResizableHandle />
+        <ResizablePanel id="document" minSize="320px">
+          <div className="pane">
+            {tabs.list.length > 0 && <div className="pane-tabs" role="group" aria-label="열린 PR">
+              {tabs.list.map(tab => {
+                const url = shownIn(tab);
+                const pull = find(url);
+                const name = `#${url.split("/").pop()} ${pull?.title ?? ""}`;
+                return <div key={tab.id} data-active={tab.id === tabs.active || undefined} data-status={pull && status(pull)}
+                  onContextMenu={event => { event.preventDefault(); void openTabMenu(tab.id); }}
+                  onPointerMove={event => {
+                    const dragged = draggedTab.current;
+                    if (event.buttons === 1 && dragged && dragged !== tab.id) setTabs(tabs => moveTab(tabs, dragged, tab.id));
+                  }}>
+                  <button type="button" aria-pressed={tab.id === tabs.active} title={name} onPointerDown={event => startTabDrag(event.button, tab.id)} onClick={() => setTabs({ ...tabs, active: tab.id })}>{name}</button>
+                  <button type="button" aria-label={`${name} 탭 닫기`} onClick={() => setTabs(closeTab(tabs, tab.id))}><X size={13} /></button>
+                </div>;
+              })}
+              {tabs.list.length > 1 && <button type="button" className="pane-close" onClick={() => setTabs(noTabs)}>모두 닫기</button>}
+            </div>}
+            {/* Not in the order of the tabs: moving a page in the DOM would reload its document and lose its scroll. */}
+            {[...tabs.list].sort((a, b) => a.id - b.id).map(tab => <div key={tab.id} className="pane-page" hidden={tab.id !== tabs.active}>{page(tab)}</div>)}
+            {!tabs.list.length && <p className="list-empty">목록에서 PR을 고르세요.</p>}
+          </div>
+        </ResizablePanel>
+        <ResizableHandle />
+        <ResizablePanel id="chat" panelRef={chatPanel} defaultSize={widths.chat} minSize="280px" groupResizeBehavior="preserve-pixel-size">
+          <AgentChat agent={agent} attached={detached === attachedKey ? [] : attached.map(mention)} detach={() => setDetached(attachedKey)} openPull={show} restart={() => setConversation(conversation + 1)} />
+        </ResizablePanel>
+      </ResizablePanelGroup>
+      {approving.length > 0 && <ApproveDialog pulls={approving} approved={approved} close={() => setApproving([])} />}
+    </main>
+  );
+}
