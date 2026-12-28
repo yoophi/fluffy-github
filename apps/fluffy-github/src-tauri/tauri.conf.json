@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "fluffy-github",
+  "version": "2026.12.0",
+  "identifier": "com.yoophi.fluffy-github",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1430",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      { "title": "fluffy-github", "width": 1360, "height": 860, "minWidth": 960, "minHeight": 560 }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://private-user-images.githubusercontent.com https://camo.githubusercontent.com; connect-src ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:*"
+    }
+  },
+  "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.icns", "icons/icon.png"] }
+}

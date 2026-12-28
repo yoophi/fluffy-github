@@ -1,0 +1,12 @@
+{
+  "name": "fluffy-github-workspace",
+  "private": true,
+  "packageManager": "pnpm@9.10.0",
+  "scripts": {
+    "dev": "pnpm --filter @yoophi/fluffy-github tauri:dev",
+    "build": "pnpm --filter @yoophi/fluffy-github build",
+    "release:mac": "pnpm --filter @yoophi/fluffy-github exec tauri build --runner cargo-gc --bundles app",
+    "check-types": "pnpm --filter @yoophi/fluffy-github check-types",
+    "test": "pnpm --filter @yoophi/fluffy-github test && cargo gc test --locked -p fluffy-github"
+  }
+}
