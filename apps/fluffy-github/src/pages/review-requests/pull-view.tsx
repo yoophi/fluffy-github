@@ -1,0 +1,80 @@
+import { invoke } from "@tauri-apps/api/core";
+import { Button } from "@yoophi/app-kit-react";
+import { Check, ExternalLink, FileText, RefreshCw } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ago, approvedByMe, isStale, type PullRequest } from "../../entities/pull-request";
+import type { FileDiff } from "../../entities/pull-request/diff";
+import { drawCharts } from "./draw-charts";
+import { PullDetails, type Details } from "./pull-details";
+import { PullDiff } from "./pull-diff";
+import { StatusBadge } from "./status-badge";
+import type { View } from "./tabs";
+
+/** A pull request's details and changes from GitHub, and the document the agent wrote about it. */
+export function PullView({ pull, details, loading, error: failure, refresh, approve, view, setView, write, openPull, nav }: {
+  pull: PullRequest; details?: Details; loading: boolean; error: string; refresh: () => void; approve: () => void;
+  view: View; setView: (view: View) => void; write?: () => void; openPull: (url: string, newTab: boolean) => void; nav: ReactNode;
+}) {
+  const [html, setHtml] = useState("");
+  const [error, setError] = useState("");
+  const [diff, setDiff] = useState<{ of: string; files?: FileDiff[]; error?: string }>();
+  const { url, document: written } = pull;
+  const commit = `${url}@${pull.headRefOid}`;
+  const changes = diff?.of === commit ? diff : undefined;
+
+  const readDiff = () => {
+    setDiff({ of: commit });
+    const set = (read: { files?: FileDiff[]; error?: string }) => setDiff(diff => diff?.of === commit ? { of: commit, ...read } : diff);
+    invoke<FileDiff[]>("read_diff", { url }).then(files => set({ files }), reason => set({ error: String(reason) }));
+  };
+  useEffect(() => { if (view === "diff" && !changes) readDiff(); }, [view, commit]);
+
+  useEffect(() => {
+    let current = true;
+    setHtml("");
+    setError("");
+    if (written) invoke<string>("read_document", { url }).then(drawCharts).then(found => { if (current) setHtml(found); }, reason => { if (current) setError(String(reason)); });
+    return () => { current = false; };
+  }, [url, written]);
+
+  return (
+    <section className="document" aria-label="PR">
+      <header className="document-head">
+        {nav}
+        <div>
+          <p>{pull.repository.nameWithOwner} #{pull.number} · {pull.author.login} · {ago(pull.updatedAt)} <StatusBadge pull={pull} /></p>
+          <h2>{pull.title}</h2>
+        </div>
+        <Button variant="outline" size="sm" disabled={loading} onClick={refresh}><RefreshCw className={loading ? "spin" : undefined} />{loading ? "읽는 중…" : "상세 갱신"}</Button>
+        {pull.state === "OPEN" && <Button size="sm" disabled={loading || approvedByMe(pull)} onClick={approve}><Check />{approvedByMe(pull) ? "승인함" : "승인"}</Button>}
+        <Button asChild variant="outline" size="sm"><a href={url}><ExternalLink />GitHub</a></Button>
+        {view === "document" && written && <Button variant="outline" size="sm" disabled={!html} title="브라우저의 인쇄 메뉴에서 PDF로 저장할 수 있습니다"
+          onClick={() => void invoke("open_document", { url, html }).catch(reason => setError(String(reason)))}>브라우저로 열기·PDF</Button>}
+        {view === "document" && written && <Button variant="outline" size="sm" disabled={!write} onClick={write}>다시 만들기</Button>}
+        <div className="tabs" role="group" aria-label="보기">
+          <button type="button" aria-pressed={view === "details"} onClick={() => setView("details")}>상세</button>
+          <button type="button" aria-pressed={view === "diff"} onClick={() => setView("diff")}>변경{details && ` ${details.changedFiles}`}</button>
+          <button type="button" aria-pressed={view === "document"} onClick={() => setView("document")}>문서{written && <FileText size={13} role="img" aria-label="있음" />}</button>
+        </div>
+      </header>
+      {view === "details" ? <>
+        {failure && <p className="error" role="alert">{failure}</p>}
+        {details ? <PullDetails key={url} details={details} repository={pull.repository.nameWithOwner} openPull={openPull} />
+          : !failure && <p className="list-empty" role="status">상세정보를 불러오는 중…</p>}
+      </> : view === "diff" ? <>
+        {changes?.error && <p className="error" role="alert">{changes.error} <button type="button" onClick={readDiff}>다시 읽기</button></p>}
+        {changes?.files ? <PullDiff key={commit} files={changes.files} /> : !changes?.error && <p className="list-empty" role="status">바뀐 파일을 불러오는 중…</p>}
+      </> : <>
+      {isStale(pull) && <p className="document-stale">문서를 만든 뒤 PR이 바뀌었습니다.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {/* The sandbox runs no script; a link in the document opens in the browser. */}
+      {html ? <iframe title={`${pull.title} 문서`} sandbox="" srcDoc={html} />
+        : !written && <div className="document-empty">
+          <FileText size={28} aria-hidden="true" />
+          <p>에이전트가 PR을 읽고 바뀐 내용, 먼저 볼 곳, 확인할 점을 한 장으로 정리합니다.</p>
+          <Button disabled={!write} title={write ? undefined : "에이전트가 연결되고 목록에 있는 PR일 때 만들 수 있습니다"} onClick={write}>문서 만들기</Button>
+        </div>}
+      </>}
+    </section>
+  );
+}
