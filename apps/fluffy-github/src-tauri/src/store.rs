@@ -1,0 +1,458 @@
+//! The review requests last read from GitHub, with what the agent added to them.
+
+use crate::github::PullRequest;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::UNIX_EPOCH,
+};
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    /// Review this now.
+    Now,
+    /// Can wait.
+    Later,
+    /// Probably needs no review from me.
+    Skip,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Sorted {
+    pub group: Group,
+    pub note: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Row {
+    #[serde(flatten)]
+    pub pull: PullRequest,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sorted: Option<Sorted>,
+    /// When its document was written, in milliseconds since 1970.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<u64>,
+}
+
+/// The groups are read from disk for every change instead of being kept here: a second copy of the app
+/// (`tauri dev` leaves the old one running when it restarts) would otherwise write its old state over them.
+pub struct Store {
+    dir: PathBuf,
+    pulls: Mutex<Vec<PullRequest>>,
+    sidebar: Mutex<Sidebar>,
+}
+
+/// What the window's list shows now, as addresses in the order shown.
+#[derive(Default, Deserialize)]
+pub struct Sidebar {
+    shown: Vec<String>,
+    checked: Vec<String>,
+}
+
+type Groups = BTreeMap<String, Sorted>;
+/// Rows with whether each is checked.
+type Shown = Vec<(Row, bool)>;
+
+impl Store {
+    pub fn open(dir: PathBuf) -> std::io::Result<Self> {
+        fs::create_dir_all(dir.join("documents"))?;
+        Ok(Self {
+            dir,
+            pulls: Mutex::default(),
+            sidebar: Mutex::default(),
+        })
+    }
+
+    pub fn rows(&self) -> Result<Vec<Row>, String> {
+        let pulls = self.pulls.lock().unwrap();
+        let mut groups = self.groups()?;
+        Ok(pulls
+            .iter()
+            .map(|pull| Row {
+                pull: pull.clone(),
+                sorted: groups.remove(&pull.url),
+                document: written(&self.document_path(&pull.url)),
+            })
+            .collect())
+    }
+
+    pub fn set_sidebar(&self, sidebar: Sidebar) {
+        *self.sidebar.lock().unwrap() = sidebar;
+    }
+
+    /// The rows the user sees, each with whether it is checked, and the checked ones a filter hides.
+    pub fn sidebar(&self) -> Result<(Shown, Vec<Row>), String> {
+        let mut rows: BTreeMap<_, _> = self
+            .rows()?
+            .into_iter()
+            .map(|row| (row.pull.url.clone(), row))
+            .collect();
+        let sidebar = self.sidebar.lock().unwrap();
+        let shown = sidebar
+            .shown
+            .iter()
+            .filter_map(|url| Some((rows.remove(url)?, sidebar.checked.contains(url))))
+            .collect();
+        let hidden = sidebar
+            .checked
+            .iter()
+            .filter_map(|url| rows.remove(url))
+            .collect();
+        Ok((shown, hidden))
+    }
+
+    /// Takes the list just read from GitHub. A pull request that left it and comes back later is a new
+    /// request, so its old group is forgotten; its document stays.
+    pub fn replace(&self, found: Vec<PullRequest>) -> Result<(), String> {
+        let mut pulls = self.pulls.lock().unwrap();
+        let mut groups = self.groups()?;
+        let before = groups.len();
+        groups.retain(|url, _| found.iter().any(|pull| &pull.url == url));
+        *pulls = found;
+        if groups.len() == before {
+            return Ok(());
+        }
+        self.save(&groups)
+    }
+
+    /// Puts newer data about one pull request in its place in the list, if it is there.
+    pub fn update(&self, found: &PullRequest) {
+        let mut pulls = self.pulls.lock().unwrap();
+        if let Some(pull) = pulls.iter_mut().find(|pull| pull.url == found.url) {
+            *pull = found.clone();
+        }
+    }
+
+    /// Returns the URLs that are not in the list.
+    pub fn sort(&self, items: Vec<(String, Sorted)>) -> Result<Vec<String>, String> {
+        let pulls = self.pulls.lock().unwrap();
+        let mut groups = self.groups()?;
+        let mut unknown = Vec::new();
+        for (url, sorted) in items {
+            if pulls.iter().any(|pull| pull.url == url) {
+                groups.insert(url, sorted);
+            } else {
+                unknown.push(url);
+            }
+        }
+        self.save(&groups)?;
+        Ok(unknown)
+    }
+
+    pub fn contains(&self, url: &str) -> bool {
+        let pulls = self.pulls.lock().unwrap();
+        pulls.iter().any(|pull| pull.url == url)
+    }
+
+    pub fn write_document(&self, url: &str, body: &str) -> Result<(), String> {
+        let pulls = self.pulls.lock().unwrap();
+        let pull = pulls
+            .iter()
+            .find(|pull| pull.url == url)
+            .ok_or("리뷰 요청 목록에 없는 PR입니다.")?;
+        let html = document_html(pull, &self.with_kept_images(url, body))?;
+        write(&self.document_path(url), html.as_bytes())
+    }
+
+    /// The sections the agent wrote. An image inside them is too long for a tool answer, so it is a
+    /// `kept-image-N` that `write_document` turns back into the image.
+    pub fn read_document(&self, url: &str) -> Result<String, String> {
+        let body = self.document_body(url).ok_or("아직 문서가 없습니다.")?;
+        let mut short = body.clone();
+        for (index, image) in images(&body).into_iter().enumerate() {
+            short = short.replacen(image, &format!("kept-image-{index}"), 1);
+        }
+        Ok(short)
+    }
+
+    fn with_kept_images(&self, url: &str, body: &str) -> String {
+        let old = self.document_body(url).unwrap_or_default();
+        let mut body = body.to_owned();
+        // From the last, so that 1 is not found in 10.
+        for (index, image) in images(&old).into_iter().enumerate().rev() {
+            body = body.replace(&format!("kept-image-{index}"), image);
+        }
+        body
+    }
+
+    fn document_body(&self, url: &str) -> Option<String> {
+        let html = fs::read_to_string(self.document_path(url)).ok()?;
+        let (_, rest) = html.split_once("</header>\n")?;
+        Some(rest.rsplit_once("\n</body>")?.0.to_owned())
+    }
+
+    /// Beside the document, which keeps the source of its charts.
+    pub fn write_drawn(&self, url: &str, html: &str) -> Result<PathBuf, String> {
+        let path = self.document_path(url).with_extension("drawn.html");
+        write(&path, html.as_bytes())?;
+        Ok(path)
+    }
+
+    pub fn document_path(&self, url: &str) -> PathBuf {
+        let name: String = url
+            .trim_start_matches("https://")
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || ".-".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        self.dir.join("documents").join(format!("{name}.html"))
+    }
+
+    fn groups(&self) -> Result<Groups, String> {
+        let path = self.dir.join("groups.json");
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Groups::new()),
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
+        serde_json::from_slice(&bytes).or_else(|error| {
+            eprintln!("Could not read {}: {error}", path.display());
+            // Kept aside, so the next save does not replace it.
+            fs::rename(&path, self.dir.join("groups.broken.json"))
+                .map(|()| Groups::new())
+                .map_err(|error| format!("{}: {error}", path.display()))
+        })
+    }
+
+    fn save(&self, groups: &Groups) -> Result<(), String> {
+        let json = serde_json::to_vec_pretty(groups).map_err(|error| error.to_string())?;
+        write(&self.dir.join("groups.json"), &json)
+    }
+}
+
+/// The `data:` images in a document, in order.
+fn images(body: &str) -> Vec<&str> {
+    body.match_indices("data:image/")
+        .map(|(start, _)| {
+            let rest = &body[start..];
+            &rest[..rest.find(['"', '\'', ')', '>', ' ']).unwrap_or(rest.len())]
+        })
+        .collect()
+}
+
+fn written(path: &Path) -> Option<u64> {
+    let time = fs::metadata(path).ok()?.modified().ok()?;
+    Some(time.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64)
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let write = || -> std::io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+        file.write_all(bytes)?;
+        file.persist(path)?;
+        Ok(())
+    };
+    write().map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// The agent writes only the sections; the app adds the heading and the style, so every document looks the same.
+/// The text comes from a pull request, which anyone may have written: nothing in it may run or load.
+fn document_html(pull: &PullRequest, body: &str) -> Result<String, String> {
+    let lower = body.to_ascii_lowercase();
+    for tag in ["script", "meta", "iframe", "base", "link", "style", "form"] {
+        if lower.contains(&format!("<{tag}")) {
+            return Err(format!(
+                "<{tag}>는 쓸 수 없습니다. 코드로 보여 주려면 &lt;로 바꾸세요."
+            ));
+        }
+    }
+    Ok(format!(
+        r#"<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<title>{title}</title>
+<style>
+{style}</style>
+</head>
+<body>
+<header>
+<p>{repository} #{number} · {author}</p>
+<h1>{title}</h1>
+<p><a href="{url}">GitHub에서 보기</a></p>
+</header>
+{body}
+</body>
+</html>
+"#,
+        style = include_str!("document.css"),
+        title = escape(&pull.title),
+        repository = escape(&pull.repository.name_with_owner),
+        number = pull.number,
+        author = escape(&pull.author.login),
+        url = escape(&pull.url),
+    ))
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::github::{Author, Repository};
+
+    const URL: &str = "https://github.com/acme/app/pull/7";
+
+    fn pull(url: &str) -> PullRequest {
+        PullRequest {
+            number: 7,
+            title: "Fix <b>".into(),
+            url: url.into(),
+            is_draft: false,
+            state: "OPEN".into(),
+            review_decision: None,
+            viewer_latest_review: None,
+            viewer_commented: false,
+            created_at: "2026-12-27T00:00:00Z".into(),
+            updated_at: "2026-12-28T00:00:00Z".into(),
+            head_ref_oid: "abc".into(),
+            author: Author {
+                login: "kim".into(),
+            },
+            repository: Repository {
+                name_with_owner: "acme/app".into(),
+            },
+        }
+    }
+
+    fn now() -> Sorted {
+        Sorted {
+            group: Group::Now,
+            note: "결제".into(),
+        }
+    }
+
+    #[test]
+    fn the_sidebar_keeps_the_order_shown_and_the_checked_ones_a_filter_hides() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        store
+            .replace(["a", "b", "c", "d"].map(pull).to_vec())
+            .unwrap();
+        store.set_sidebar(Sidebar {
+            shown: ["c", "gone", "a"].map(String::from).to_vec(),
+            checked: ["a", "d"].map(String::from).to_vec(),
+        });
+        let (shown, hidden) = store.sidebar().unwrap();
+        let shown: Vec<_> = shown
+            .iter()
+            .map(|(row, checked)| (row.pull.url.as_str(), *checked))
+            .collect();
+        assert_eq!(shown, [("c", false), ("a", true)]);
+        assert_eq!(hidden.len(), 1);
+        assert_eq!(hidden[0].pull.url, "d");
+    }
+
+    #[test]
+    fn groups_survive_a_restart_until_the_request_goes_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        store.replace(vec![pull(URL)]).unwrap();
+        let unknown = store
+            .sort(vec![(URL.into(), now()), ("https://x".into(), now())])
+            .unwrap();
+        assert_eq!(unknown, ["https://x"]);
+
+        let store = Store::open(dir.path().into()).unwrap();
+        store.replace(vec![pull(URL)]).unwrap();
+        assert_eq!(
+            store.rows().unwrap()[0].sorted.as_ref().unwrap().group,
+            Group::Now
+        );
+        store.replace(vec![]).unwrap();
+        store.replace(vec![pull(URL)]).unwrap();
+        assert!(store.rows().unwrap()[0].sorted.is_none());
+    }
+
+    #[test]
+    fn newer_data_replaces_only_a_listed_pull_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        store.replace(vec![pull(URL)]).unwrap();
+        let mut merged = pull(URL);
+        merged.state = "MERGED".into();
+        store.update(&merged);
+        store.update(&pull("https://github.com/acme/app/pull/8"));
+        let rows = store.rows().unwrap();
+        assert_eq!((rows.len(), rows[0].pull.state.as_str()), (1, "MERGED"));
+    }
+
+    #[test]
+    fn a_document_cannot_run_or_load_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        store.replace(vec![pull(URL)]).unwrap();
+        assert!(store.write_document(URL, "<SCRIPT>1</SCRIPT>").is_err());
+        assert!(store.write_document("https://x", "<p>1</p>").is_err());
+        assert!(store.rows().unwrap()[0].document.is_none());
+
+        store.write_document(URL, "<p>요약</p>").unwrap();
+        let html = fs::read_to_string(store.document_path(URL)).unwrap();
+        assert!(html.contains("<p>요약</p>") && html.contains("Fix &lt;b&gt;"));
+        assert!(html.contains("default-src 'none'"));
+        assert!(store.rows().unwrap()[0].document.is_some());
+
+        let drawn = store.write_drawn(URL, "<svg>").unwrap();
+        assert_ne!(drawn, store.document_path(URL));
+        assert_eq!(fs::read_to_string(store.document_path(URL)).unwrap(), html);
+    }
+
+    #[test]
+    fn a_document_can_be_read_changed_and_saved_without_losing_its_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        store.replace(vec![pull(URL)]).unwrap();
+        assert!(store.read_document(URL).is_err());
+
+        let image = |n: usize| format!("<img src=\"data:image/png;base64,{}\">", "A".repeat(n + 1));
+        let body = (0..11).map(image).collect::<String>() + "<p>전</p>";
+        store.write_document(URL, &body).unwrap();
+        let read = store.read_document(URL).unwrap();
+        assert!(read.starts_with("<img src=\"kept-image-0\">") && !read.contains("data:"));
+
+        store
+            .write_document(URL, &read.replace("전", "후"))
+            .unwrap();
+        assert_eq!(store.document_body(URL).unwrap(), body.replace("전", "후"));
+    }
+
+    #[test]
+    fn a_second_copy_of_the_app_does_not_undo_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Store::open(dir.path().into()).unwrap();
+        old.replace(vec![pull(URL)]).unwrap();
+        let new = Store::open(dir.path().into()).unwrap();
+        new.replace(vec![pull(URL)]).unwrap();
+        new.sort(vec![(URL.into(), now())]).unwrap();
+        old.replace(vec![pull(URL)]).unwrap();
+        assert!(new.rows().unwrap()[0].sorted.is_some());
+    }
+
+    #[test]
+    fn an_unreadable_file_is_kept_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("groups.json"), "{").unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        assert!(store.rows().unwrap().is_empty());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("groups.broken.json")).unwrap(),
+            "{"
+        );
+    }
+}

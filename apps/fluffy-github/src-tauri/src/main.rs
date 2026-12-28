@@ -1,0 +1,137 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod agent;
+mod github;
+mod mcp;
+mod store;
+
+use store::{Row, Store};
+use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri_plugin_opener::OpenerExt;
+
+/// Reads the list from GitHub again. Finished pull requests are included back to `since`.
+#[tauri::command(async)]
+fn refresh(store: State<Store>, since: String) -> Result<Vec<Row>, String> {
+    store.replace(github::review_requests(&since)?)?;
+    store.rows()
+}
+
+/// The agent can ask what the list shows, so the window tells whenever that changes.
+#[tauri::command]
+fn set_sidebar(store: State<Store>, sidebar: store::Sidebar) {
+    store.set_sidebar(sidebar);
+}
+
+#[derive(serde::Serialize)]
+struct Opened {
+    pull: github::PullRequest,
+    details: serde_json::Value,
+    images: String,
+}
+
+/// Reads a pull request, listed or not, and brings its row in the list up to date.
+#[tauri::command(async)]
+fn read_details(store: State<Store>, url: String) -> Result<Opened, String> {
+    let (pull, images, details) = std::thread::scope(|scope| {
+        let pull = scope.spawn(|| github::pull(&url));
+        let images = scope.spawn(|| github::images(&url));
+        let details = github::details(&url, 200_000, 50_000);
+        (pull.join(), images.join(), details)
+    });
+    let pull = pull.map_err(|_| "PR 읽기가 중단됐습니다.")??;
+    store.update(&pull);
+    let details = serde_json::from_str(&details?).map_err(|error| error.to_string())?;
+    // Without them the images are links.
+    let images = images.ok().and_then(Result::ok).unwrap_or_default();
+    Ok(Opened {
+        pull,
+        details,
+        images,
+    })
+}
+
+#[tauri::command(async)]
+fn read_diff(url: String) -> Result<Vec<serde_json::Value>, String> {
+    github::files(&url)
+}
+
+/// Approves on GitHub in the user's name. Only the window can call it; the agent has no such tool.
+#[tauri::command(async)]
+fn approve(store: State<Store>, url: String, head: String) -> Result<github::PullRequest, String> {
+    let pull = github::approve(&url, &head)?;
+    store.update(&pull);
+    Ok(pull)
+}
+
+#[tauri::command(async)]
+fn read_document(store: State<Store>, url: String) -> Result<String, String> {
+    std::fs::read_to_string(store.document_path(&url)).map_err(|error| error.to_string())
+}
+
+/// Opens the document as the window shows it, with its charts drawn, in the browser, where it can be printed or
+/// saved as PDF.
+#[tauri::command(async)]
+fn open_document(
+    app: AppHandle,
+    store: State<Store>,
+    url: String,
+    html: String,
+) -> Result<(), String> {
+    let path = store.write_drawn(&url, &html)?;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
+/// The app's own pages stay in the window; every other link opens in the browser.
+fn links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("links")
+        .on_navigation(|webview, url| {
+            let own = matches!(url.scheme(), "tauri" | "about")
+                || matches!(url.host_str(), Some("tauri.localhost" | "localhost"));
+            if !own && matches!(url.scheme(), "https" | "http") {
+                if let Err(error) = webview.opener().open_url(url.as_str(), None::<&str>) {
+                    eprintln!("Could not open {url}: {error}");
+                }
+            }
+            own
+        })
+        .build()
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(links())
+        .setup(|app| {
+            app.manage(Store::open(app.path().app_data_dir()?)?);
+            app.manage(agent::Desktop::new(app.handle())?);
+            if let Err(error) = mcp::start(app.handle()) {
+                eprintln!("Could not start fluffy-github MCP server: {error}");
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                window.state::<agent::Desktop>().retire(window.label());
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            refresh,
+            set_sidebar,
+            read_details,
+            read_diff,
+            approve,
+            read_document,
+            open_document,
+            agent::agent_connection,
+            mcp::mcp_url
+        ])
+        .build(tauri::generate_context!())
+        .expect("failed to build fluffy-github")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                tauri::async_runtime::block_on(app.state::<agent::Desktop>().shutdown());
+            }
+        });
+}

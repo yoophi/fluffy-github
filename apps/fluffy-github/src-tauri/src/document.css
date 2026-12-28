@@ -1,0 +1,23 @@
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { max-width: 780px; margin: 0 auto; padding: 36px 32px 64px; background: #fdfcf8; color: #223a34; font: 15px/1.7 "Geist Variable", "Apple SD Gothic Neo", system-ui, sans-serif; overflow-wrap: anywhere; word-break: keep-all; }
+header { margin-bottom: 28px; padding-bottom: 18px; border-bottom: 1px solid #d8d8cb; }
+header p { margin: 0; color: #545f54; font-size: 13px; }
+h1 { margin: 6px 0 8px; font-size: 24px; line-height: 1.35; }
+h2 { margin: 32px 0 10px; font-size: 18px; }
+h3 { margin: 22px 0 6px; font-size: 15px; }
+p, ul, ol { margin: 0 0 12px; }
+ul, ol { padding-left: 22px; }
+li { margin-bottom: 4px; }
+a { color: #244f42; }
+.lead { padding: 14px 16px; border-radius: 10px; background: #e5ebe2; font-size: 16px; }
+.warn { padding: 12px 16px; border-left: 4px solid #78561d; border-radius: 0 8px 8px 0; background: #f4ecd9; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #dce9de; font-size: 12px; font-weight: 600; }
+table { width: 100%; margin: 0 0 14px; border-collapse: collapse; font-size: 14px; }
+th, td { padding: 7px 10px; border-bottom: 1px solid #d8d8cb; text-align: left; vertical-align: top; }
+th { color: #545f54; font-size: 12px; }
+code { padding: 1px 5px; border-radius: 5px; background: #eae8de; font: 13px ui-monospace, Menlo, monospace; }
+pre { margin: 0 0 14px; padding: 12px 14px; overflow: auto; border-radius: 9px; background: #eae8de; }
+pre code { padding: 0; background: none; }
+blockquote { margin: 0 0 12px; padding-left: 14px; border-left: 3px solid #d8d8cb; color: #545f54; }
+@media print { body { max-width: none; padding: 0; background: #fff; } pre { white-space: pre-wrap; } h2, h3 { break-after: avoid; } table, pre, .lead, .warn { break-inside: avoid; } }
