@@ -131,25 +131,26 @@ li[data-approved] .list-commented { left: 0; }
 .chat-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .chat-head select { flex: 1 1 0; min-width: 0; }
 .chat-state { flex: none; color: var(--muted-foreground); font-size: 12px; }
-.chat-thread { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; }
-.chat-user { align-self: flex-end; max-width: 90%; padding: 6px 10px; border-radius: 10px; background: var(--secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-user[data-pending] { opacity: .6; }
-.chat-user .chat-mention { display: flex; width: fit-content; margin-bottom: 4px; background: var(--card); }
-.chat-mention { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 6px; border-radius: 6px; background: var(--selection); color: var(--primary); font-size: 12px; font-weight: 600; }
-.chat-mention svg { flex: none; }
-.chat-mention button { flex: none; padding: 2px; border-radius: 4px; cursor: pointer; }
-.chat-mention button:hover { background: var(--muted); }
-.chat-mention > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding-left: 8px; border-left: 2px solid var(--border); color: var(--muted-foreground); font-size: 11px; }
-.chat-tools :is(p, summary) { display: flex; gap: 6px; }
-.chat-tools summary { cursor: pointer; }
-.chat-tools summary::before { content: "▸"; }
-.chat-tools details[open] > summary::before { content: "▾"; }
-.chat-tools span { flex: 1; min-width: 0; overflow: hidden; font-family: ui-monospace, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
-.chat-tools small { flex: none; }
-.chat-tools small[data-status="failed"] { color: var(--destructive); }
-.chat-tools pre { max-height: 240px; margin: 4px 0; padding: 6px 8px; overflow: auto; border-radius: 6px; background: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-note { color: var(--muted-foreground); font-size: 12px; word-break: keep-all; }
+.agent-thread { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; }
+.agent-message-user { align-self: flex-end; max-width: 90%; padding: 6px 10px; border-radius: 10px; background: var(--secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-message-user[data-pending] { opacity: .6; }
+.agent-message-user .agent-mention { display: flex; width: fit-content; margin-bottom: 4px; background: var(--card); }
+.agent-mention { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 6px; border-radius: 6px; background: var(--selection); color: var(--primary); font-size: 12px; font-weight: 600; }
+.agent-mention svg { flex: none; }
+.agent-mention button { flex: none; padding: 2px; border-radius: 4px; cursor: pointer; }
+.agent-mention button:hover { background: var(--muted); }
+.agent-mention > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding-left: 8px; border-left: 2px solid var(--border); color: var(--muted-foreground); font-size: 11px; }
+.agent-tools :is(p, summary) { display: flex; gap: 6px; }
+.agent-tools summary { cursor: pointer; }
+.agent-tools summary::before { content: "▸"; }
+.agent-tools details[open] > summary::before { content: "▾"; }
+.agent-tools span { flex: 1; min-width: 0; overflow: hidden; font-family: ui-monospace, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.agent-tools small { flex: none; }
+.agent-tools small[data-status="failed"] { color: var(--destructive); }
+.agent-tools pre { max-height: 240px; margin: 4px 0; padding: 6px 8px; overflow: auto; border-radius: 6px; background: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-thread-note { color: var(--muted-foreground); font-size: 12px; word-break: keep-all; }
+.agent-stop { text-decoration: underline; cursor: pointer; }
 .markdown { line-height: 1.6; overflow-wrap: anywhere; }
 .markdown :is(p, ol, ul, pre, blockquote, table) { margin: .6em 0; }
 .markdown > :first-child { margin-top: 0; }
@@ -176,12 +177,16 @@ li[data-approved] .list-commented { left: 0; }
 .gherkin var { color: var(--warning); font-style: normal; font-weight: 600; }
 .gherkin th { background: var(--muted); text-align: start; }
 .gherkin td { white-space: pre-wrap; }
-.chat-permission { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--warning); border-radius: 8px; overflow-wrap: anywhere; }
-.chat-permission div { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-permission { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--warning); border-radius: 8px; overflow-wrap: anywhere; }
+.agent-permission div { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-permission button { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); font-size: 12px; font-weight: 500; cursor: pointer; }
+.agent-permission button:hover { background: var(--muted); }
+.agent-permission button:focus-visible { border-color: var(--ring); outline: 3px solid color-mix(in srgb, var(--ring) 50%, transparent); }
+.agent-permission button:disabled { opacity: .5; pointer-events: none; }
 .chat-input { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0 12px 12px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .chat-input:focus-within { border-color: var(--ring); }
 .chat-input > .chat-options { align-items: center; }
-.chat-options .chat-mention { min-width: 0; }
+.chat-options .agent-mention { min-width: 0; }
 .chat-toggle { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; padding: 2px 6px; border-radius: 6px; color: var(--muted-foreground); font-size: 11px; cursor: pointer; }
 .chat-toggle:hover { background: var(--muted); }
 .chat-toggle[aria-pressed="true"] { background: var(--selection); color: var(--primary); font-weight: 600; }
