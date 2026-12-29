@@ -8,6 +8,7 @@ mod store;
 use store::{Row, Store};
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
+use workbench_desktop_client::AgentWindows;
 
 /// Reads the list from GitHub again. Finished pull requests are included back to `since`.
 #[tauri::command(async)]
@@ -105,7 +106,7 @@ fn main() {
         .plugin(links())
         .setup(|app| {
             app.manage(Store::open(app.path().app_data_dir()?)?);
-            app.manage(agent::Desktop::new(app.handle())?);
+            app.manage(agent::windows(app.handle())?);
             if let Err(error) = mcp::start(app.handle()) {
                 eprintln!("Could not start fluffy-github MCP server: {error}");
             }
@@ -113,7 +114,7 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
-                window.state::<agent::Desktop>().retire(window.label());
+                window.state::<AgentWindows>().retire(window.label());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -131,7 +132,7 @@ fn main() {
         .expect("failed to build fluffy-github")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                tauri::async_runtime::block_on(app.state::<agent::Desktop>().shutdown());
+                tauri::async_runtime::block_on(app.state::<AgentWindows>().shutdown());
             }
         });
 }
