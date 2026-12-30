@@ -3,17 +3,18 @@ import { listen } from "@tauri-apps/api/event";
 import { Menu } from "@tauri-apps/api/menu";
 import { Button, Checkbox, DocumentBar, IconButton, Input, Select, Toolbar } from "@yoophi/app-kit-react";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@yoophi/app-kit-react/panels";
-import { ArrowLeft, ArrowRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, RefreshCw, Settings, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns3, List, RefreshCw, Settings, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { ago, approvedByMe, canApprove, clock, filters, groupings, inGroup, inPeriod, matches, periods, sections, status, statuses, type Filter, type Grouping, type Period, type PullRequest, type Status } from "../../entities/pull-request";
 import { bodyImages } from "../../entities/pull-request/images";
 import { useReviewAgent } from "../../features/agent-chat";
 import { AgentChat } from "./agent-chat";
 import { ApproveDialog } from "./approve-dialog";
+import { CardDialog } from "./card-dialog";
 import type { Details } from "./pull-details";
 import { PullView } from "./pull-view";
 import { SettingsDialog } from "./settings-dialog";
-import { StatusBadge } from "./status-badge";
+import { StatusBadge, StatusLabel } from "./status-badge";
 import { activeTab, closeOthers, closeTab, follow, move, moveTab, noTabs, openTab, readdress, setView, shownIn, type Tab } from "./tabs";
 import "./review-requests.css";
 
@@ -22,6 +23,8 @@ const mention = (pull: PullRequest) => ({ kind: "pr", id: pull.url, title: `${pu
 type Read = { pull?: PullRequest; details?: Details; loading: boolean; error: string };
 
 const groupingKey = "fluffy-github.grouping";
+
+const boardKey = "fluffy-github.board";
 
 const refreshEvery = 5 * 60_000;
 
@@ -48,6 +51,8 @@ export function ReviewRequests() {
   const [to, setTo] = useState("");
   const [refreshed, setRefreshed] = useState("");
   const [grouping, setGrouping] = useState(() => groupings.find(item => item.id === localStorage.getItem(groupingKey))?.id ?? "none");
+  /** The pull requests as cards by state, with the details in a dialog, instead of the list beside the details. */
+  const [board, setBoard] = useState(() => localStorage.getItem(boardKey) === "true");
   const [widths] = useState(() => ({ list: savedWidth("list", 400), chat: savedWidth("chat", 380) }));
   const listPanel = useRef<PanelRef>(null);
   const chatPanel = useRef<PanelRef>(null);
@@ -55,6 +60,9 @@ export function ReviewRequests() {
   /** Names of the closed sections. */
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [tabs, setTabs] = useState(noTabs);
+  /** The one opened on the board. The tabs of the list wait until the user is back there. */
+  const [card, setCard] = useState(noTabs);
+  const setOpened = board ? setCard : setTabs;
   /** What was last read about the opened pull requests, which need not be in the list. */
   const [reads, setReads] = useState<Record<string, Read>>({});
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
@@ -94,6 +102,13 @@ export function ReviewRequests() {
     return () => stops.forEach(stop => void stop.then(off => off()));
   }, []);
 
+  // The panels remember a layout for each view, but the chat is the same one in both.
+  // They are put in place after the effects, so the width is set in the next frame.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => chatPanel.current?.resize(savedWidth("chat", 380)));
+    return () => cancelAnimationFrame(frame);
+  }, [board]);
+
   // Counted from the end of the last refresh, whoever started it, so that two never run at once.
   useEffect(() => {
     if (loading) return;
@@ -106,13 +121,16 @@ export function ReviewRequests() {
   const picked = pulls.filter(pull => checked.has(pull.url));
   const shown = onlyChecked && picked.length ? picked : found.filter(pull => inGroup(pull, filter));
   const groups = grouping === "none" ? null : sections(shown, grouping);
-  const shownUrls = (groups ? groups.flatMap(({ pulls }) => pulls) : shown).map(pull => pull.url).join(" ");
+  // One the filter leaves out has no lane; the checked ones are shown whatever it says.
+  const lanes = statuses.map(item => ({ ...item, pulls: shown.filter(pull => status(pull) === item.id) })).filter(({ pulls }) => !wanted || pulls.length);
+  const inOrder = (pulls: PullRequest[]) => grouping === "none" ? pulls : sections(pulls, grouping).flatMap(({ pulls }) => pulls);
+  const shownUrls = (board ? lanes.flatMap(({ pulls }) => inOrder(pulls)) : inOrder(shown)).map(pull => pull.url).join(" ");
   const checkedUrls = picked.map(pull => pull.url).join(" ");
   // For the agent's `read_sidebar`.
   useEffect(() => {
     void invoke("set_sidebar", { sidebar: { shown: shownUrls.split(" "), checked: checkedUrls.split(" ") } });
   }, [shownUrls, checkedUrls]);
-  const tab = activeTab(tabs);
+  const tab = activeTab(board ? card : tabs);
   const opened = tab && shownIn(tab);
   const find = (url: string) => pulls.find(pull => pull.url === url) ?? reads[url]?.pull;
   const open = opened ? find(opened) : undefined;
@@ -131,25 +149,26 @@ export function ReviewRequests() {
       set(false, "");
       setReads(reads => ({ ...reads, [pull.url]: { pull, details: { ...details, images: bodyImages(images) }, loading: false, error: "" } }));
       setTabs(tabs => readdress(tabs, url, pull.url));
+      setCard(card => readdress(card, url, pull.url));
     } catch (reason) {
       set(false, String(reason));
     }
   }, []);
 
   const show = useCallback((url: string) => {
-    setTabs(tabs => openTab(tabs, url));
+    setOpened(tabs => openTab(board ? noTabs : tabs, url));
     setDetached("");
     void load(url);
-  }, [load]);
+  }, [board, load]);
 
   const followLink = useCallback((url: string, newTab: boolean) => {
-    if (newTab) return show(url);
-    setTabs(tabs => follow(tabs, url));
+    if (newTab && !board) return show(url);
+    setOpened(tabs => follow(tabs, url));
     void load(url);
-  }, [load, show]);
+  }, [board, load, show]);
 
   function step(tab: Tab, by: 1 | -1) {
-    setTabs(tabs => move(tabs, by));
+    setOpened(tabs => move(tabs, by));
     void load(tab.urls[tab.at + by]);
   }
 
@@ -161,6 +180,12 @@ export function ReviewRequests() {
 
   const ask = (text: string, about: PullRequest[]) => void agent.submit(text, about.map(mention));
   const write = (about: PullRequest[]) => ask("이 PR을 읽고 문서로 만들어 줘.", about);
+
+  function switchView(board: boolean) {
+    setBoard(board);
+    setCard(noTabs);
+    localStorage.setItem(boardKey, String(board));
+  }
 
   function group(next: Grouping) {
     setGrouping(next);
@@ -208,8 +233,11 @@ export function ReviewRequests() {
       <IconButton aria-label="앞으로" title="앞으로" disabled={tab.at >= tab.urls.length - 1} onClick={() => step(tab, 1)}><ArrowRight size={16} /></IconButton>
     </div>;
     if (pull) return <PullView pull={pull} details={read?.details} loading={!!read?.loading} error={read?.error ?? ""} refresh={() => void load(url)} approve={() => setApproving([pull])}
-      view={tab.view} setView={view => setTabs(tabs => setView(tabs, view))} nav={nav} openPull={followLink}
-      write={agent.agent && pulls.includes(pull) ? () => write([pull]) : undefined} />;
+      view={tab.view} setView={view => setOpened(tabs => setView(tabs, view))} nav={nav} openPull={followLink}
+      write={agent.agent && pulls.includes(pull) ? () => {
+        write([pull]);
+        setCard(noTabs); // The dialog would hide the agent's answer and its questions.
+      } : undefined} />;
     return <section className="document">
       <header className="document-head">{nav}</header>
       {read?.error ? <p className="error" role="alert">{read.error} <a href={url}>브라우저에서 열기</a></p> : <p className="list-empty">PR을 불러오는 중…</p>}
@@ -238,10 +266,61 @@ export function ReviewRequests() {
     </li>
   );
 
+  const rows = (pulls: PullRequest[]) => grouping === "none" ? <ul>{pulls.map(row)}</ul> : sections(pulls, grouping).map(({ name, pulls }) => (
+    <section key={name} aria-label={name}>
+      <h2><button type="button" aria-expanded={!closed.has(name)} onClick={() => setClosed(toggled(closed, name))}>
+        <ChevronRight size={14} aria-hidden="true" /><span>{name}</span> <span>{pulls.length}</span>
+      </button></h2>
+      {!closed.has(name) && <ul>{pulls.map(row)}</ul>}
+    </section>
+  ));
+
+  const empty = !shown.length && !error && <p className="list-empty">{loading ? "GitHub에서 불러오는 중…" : pulls.length ? "조건에 맞는 PR이 없습니다." : "리뷰를 기다리는 PR이 없습니다."}</p>;
+
+  const head = (
+    <div className="list-head">
+      <Input type="search" aria-label="PR 찾기" placeholder="제목, 저장소, 작성자" value={query} onChange={event => setQuery(event.target.value)} />
+      <div className="list-filters" role="group" aria-label="분류">
+        {filters.map(item => <button type="button" key={item.id} aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
+          {item.label} <span>{found.filter(pull => inGroup(pull, item.id)).length}</span>
+        </button>)}
+      </div>
+      <div className="list-grouping">
+        <Select aria-label="상태" value={wanted} onChange={event => setWanted(event.target.value as Status | "")}>
+          <option value="">모든 상태 {searched.length}</option>
+          {statuses.map(item => <option key={item.id} value={item.id}>{item.label} {searched.filter(pull => status(pull) === item.id).length}</option>)}
+        </Select>
+        <Select aria-label="묶어 보기" value={grouping} onChange={event => group(event.target.value as Grouping)}>
+          {groupings.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </Select>
+        <Select aria-label="기간" title="마지막 변경 시각 기준" value={period} onChange={event => choosePeriod(event.target.value as Period)}>
+          {periods.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </Select>
+        {period === "range" && <div className="list-range" role="group" aria-label="날짜 선택">
+          <Input type="date" aria-label="시작일" value={from} max={to} onChange={event => setFrom(event.target.value)} /> ~
+          <Input type="date" aria-label="종료일" value={to} min={from} onChange={event => setTo(event.target.value)} />
+        </div>}
+        {groups && <>
+          <Button variant="ghost" size="sm" disabled={groups.every(({ name }) => closed.has(name))}
+            onClick={() => setClosed(new Set(groups.map(({ name }) => name)))}><ChevronsDownUp />모두 접기</Button>
+          <Button variant="ghost" size="sm" disabled={!closed.size} onClick={() => setClosed(new Set())}><ChevronsUpDown />모두 펴기</Button>
+        </>}
+      </div>
+      {picked.length > 0 && <p className="list-picked">{picked.length}건 선택
+        <button type="button" aria-pressed={onlyChecked} onClick={() => setOnlyChecked(!onlyChecked)}>{onlyChecked ? "전체 목록 보기" : "선택한 것만 보기"}</button>
+        {picked.some(canApprove) && <button type="button" onClick={() => setApproving(picked.filter(canApprove))}>{picked.filter(canApprove).length}건 승인</button>}
+        <button type="button" onClick={() => { setChecked(new Set()); setOnlyChecked(false); }}>해제</button></p>}
+    </div>
+  );
+
   return (
     <main className="reviews">
       <DocumentBar>
         <h1>리뷰 요청 <span>{pulls.filter(pull => pull.state === "OPEN").length}</span></h1>
+        <div className="list-filters" role="group" aria-label="보기 방식">
+          <button type="button" aria-pressed={!board} onClick={() => switchView(false)}><List size={14} aria-hidden="true" />목록</button>
+          <button type="button" aria-pressed={board} onClick={() => switchView(true)}><Columns3 size={14} aria-hidden="true" />보드</button>
+        </div>
         <Toolbar aria-label="에이전트에게 맡기기">
           <Button variant="outline" size="sm" disabled={!agent.agent || !unsorted}
             onClick={() => ask("아직 분류하지 않은 PR을 모두 분류해 줘. 끝나면 지금 볼 것만 이유와 함께 알려 줘.", [])}>미분류 {unsorted}건 분류</Button>
@@ -255,53 +334,27 @@ export function ReviewRequests() {
         </Toolbar>
       </DocumentBar>
       <ResizablePanelGroup orientation="horizontal" className="reviews-panels" onLayoutChanged={(_, { isUserInteraction }) => { if (isUserInteraction) saveWidths(); }}>
+        {board ? <ResizablePanel id="board" minSize="320px">
+          <section className="list" aria-label="PR 보드">
+            {head}
+            {error && <p className="error" role="alert">{error}</p>}
+            {shown.length > 0 && <div className="board">
+              {lanes.map(({ id, label, pulls }) => <section key={id} data-status={id} aria-label={label}>
+                <header><StatusLabel id={id} /> {pulls.length}</header>
+                <div className="list-rows">{rows(pulls)}</div>
+              </section>)}
+            </div>}
+            {empty}
+          </section>
+        </ResizablePanel> : <>
         <ResizablePanel id="list" panelRef={listPanel} defaultSize={widths.list} minSize="260px" groupResizeBehavior="preserve-pixel-size">
           <section className="list" aria-label="PR 목록">
-            <div className="list-head">
-              <Input type="search" aria-label="PR 찾기" placeholder="제목, 저장소, 작성자" value={query} onChange={event => setQuery(event.target.value)} />
-              <div className="list-filters" role="group" aria-label="분류">
-                {filters.map(item => <button type="button" key={item.id} aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
-                  {item.label} <span>{found.filter(pull => inGroup(pull, item.id)).length}</span>
-                </button>)}
-              </div>
-              <div className="list-grouping">
-                <Select aria-label="상태" value={wanted} onChange={event => setWanted(event.target.value as Status | "")}>
-                  <option value="">모든 상태 {searched.length}</option>
-                  {statuses.map(item => <option key={item.id} value={item.id}>{item.label} {searched.filter(pull => status(pull) === item.id).length}</option>)}
-                </Select>
-                <Select aria-label="묶어 보기" value={grouping} onChange={event => group(event.target.value as Grouping)}>
-                  {groupings.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-                </Select>
-                <Select aria-label="기간" title="마지막 변경 시각 기준" value={period} onChange={event => choosePeriod(event.target.value as Period)}>
-                  {periods.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-                </Select>
-                {period === "range" && <div className="list-range" role="group" aria-label="날짜 선택">
-                  <Input type="date" aria-label="시작일" value={from} max={to} onChange={event => setFrom(event.target.value)} /> ~
-                  <Input type="date" aria-label="종료일" value={to} min={from} onChange={event => setTo(event.target.value)} />
-                </div>}
-                {groups && <>
-                  <Button variant="ghost" size="sm" disabled={groups.every(({ name }) => closed.has(name))}
-                    onClick={() => setClosed(new Set(groups.map(({ name }) => name)))}><ChevronsDownUp />모두 접기</Button>
-                  <Button variant="ghost" size="sm" disabled={!closed.size} onClick={() => setClosed(new Set())}><ChevronsUpDown />모두 펴기</Button>
-                </>}
-              </div>
-              {picked.length > 0 && <p className="list-picked">{picked.length}건 선택
-                <button type="button" aria-pressed={onlyChecked} onClick={() => setOnlyChecked(!onlyChecked)}>{onlyChecked ? "전체 목록 보기" : "선택한 것만 보기"}</button>
-                {picked.some(canApprove) && <button type="button" onClick={() => setApproving(picked.filter(canApprove))}>{picked.filter(canApprove).length}건 승인</button>}
-                <button type="button" onClick={() => { setChecked(new Set()); setOnlyChecked(false); }}>해제</button></p>}
-            </div>
+            {head}
             {error && <p className="error" role="alert">{error}</p>}
             <div className="list-rows">
-              {groups ? groups.map(({ name, pulls }) => (
-                <section key={name} aria-label={name}>
-                  <h2><button type="button" aria-expanded={!closed.has(name)} onClick={() => setClosed(toggled(closed, name))}>
-                    <ChevronRight size={14} aria-hidden="true" /><span>{name}</span> <span>{pulls.length}</span>
-                  </button></h2>
-                  {!closed.has(name) && <ul>{pulls.map(row)}</ul>}
-                </section>
-              )) : <ul>{shown.map(row)}</ul>}
+              {rows(shown)}
             </div>
-            {!shown.length && !error && <p className="list-empty">{loading ? "GitHub에서 불러오는 중…" : pulls.length ? "조건에 맞는 PR이 없습니다." : "리뷰를 기다리는 PR이 없습니다."}</p>}
+            {empty}
           </section>
         </ResizablePanel>
         <ResizableHandle />
@@ -329,11 +382,13 @@ export function ReviewRequests() {
             {!tabs.list.length && <p className="list-empty">목록에서 PR을 고르세요.</p>}
           </div>
         </ResizablePanel>
+        </>}
         <ResizableHandle />
         <ResizablePanel id="chat" panelRef={chatPanel} defaultSize={widths.chat} minSize="280px" groupResizeBehavior="preserve-pixel-size">
           <AgentChat agent={agent} attached={detached === attachedKey ? [] : attached.map(mention)} detach={() => setDetached(attachedKey)} openPull={show} restart={() => setConversation(conversation + 1)} />
         </ResizablePanel>
       </ResizablePanelGroup>
+      {board && tab && <CardDialog close={() => setCard(noTabs)}>{page(tab)}</CardDialog>}
       {approving.length > 0 && <ApproveDialog pulls={approving} approved={approved} close={() => setApproving([])} />}
       {settings && <SettingsDialog saved={() => void refresh()} close={() => setSettings(false)} />}
     </main>
