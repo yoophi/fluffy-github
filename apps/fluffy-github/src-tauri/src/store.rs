@@ -45,6 +45,8 @@ pub struct Store {
     dir: PathBuf,
     pulls: Mutex<Vec<PullRequest>>,
     sidebar: Mutex<Sidebar>,
+    /// The commit of each pull request when the agent last read it.
+    read: Mutex<BTreeMap<String, String>>,
 }
 
 /// What the window's list shows now, as addresses in the order shown.
@@ -70,6 +72,7 @@ impl Store {
             dir,
             pulls: Mutex::default(),
             sidebar: Mutex::default(),
+            read: Mutex::default(),
         })
     }
 
@@ -160,7 +163,12 @@ impl Store {
             .iter()
             .find(|pull| pull.url == url)
             .ok_or("리뷰 요청 목록에 없는 PR입니다.")?;
-        let html = document_html(pull, &self.with_kept_images(url, body))?;
+        // The commit it describes. Not the list's, which may be newer: the list refreshes while the agent writes.
+        let read = self.read.lock().unwrap().get(url).cloned();
+        let head = read
+            .or_else(|| self.document_head(url))
+            .unwrap_or_else(|| pull.head_ref_oid.clone());
+        let html = document_html(pull, &head, &self.with_kept_images(url, body))?;
         write(&self.document_path(url), html.as_bytes())
     }
 
@@ -173,6 +181,38 @@ impl Store {
             short = short.replacen(image, &format!("kept-image-{index}"), 1);
         }
         Ok(short)
+    }
+
+    pub fn agent_reads(&self, pull: &PullRequest) {
+        let mut read = self.read.lock().unwrap();
+        read.insert(pull.url.clone(), pull.head_ref_oid.clone());
+    }
+
+    /// What happened to the pull request, as GitHub has it now, since its document was written.
+    pub fn since_document(&self, pull: &PullRequest) -> &'static str {
+        let head = self.document_head(&pull.url);
+        if head.as_ref().is_some_and(|head| *head != pull.head_ref_oid) {
+            return "코드 변경됨: 문서를 쓴 뒤 새 커밋이 올라왔습니다.";
+        }
+        let updated = chrono::DateTime::parse_from_rfc3339(&pull.updated_at)
+            .map(|time| time.timestamp_millis() as u64);
+        match (written(&self.document_path(&pull.url)), updated) {
+            (Some(written), Ok(updated)) if updated <= written => {
+                "변경 없음: 문서를 쓴 뒤 PR에 아무 변화도 없습니다."
+            }
+            _ if head.is_some() => {
+                "코드 변경 없음: 커밋은 그대로이고 본문, 댓글, 리뷰 같은 다른 활동이 있었습니다."
+            }
+            // Documents from before the commit was kept.
+            _ => "알 수 없음: 문서를 쓴 뒤 PR에 활동이 있었지만 코드가 바뀌었는지는 모릅니다.",
+        }
+    }
+
+    fn document_head(&self, url: &str) -> Option<String> {
+        let html = fs::read_to_string(self.document_path(url)).ok()?;
+        // Only above the heading: below it is what the agent wrote.
+        let (_, rest) = html.split_once("<header>")?.0.split_once(HEAD)?;
+        Some(rest.split_once('"')?.0.to_owned())
     }
 
     fn with_kept_images(&self, url: &str, body: &str) -> String {
@@ -252,6 +292,8 @@ impl Store {
     }
 }
 
+const HEAD: &str = "<meta name=\"pull-request-head\" content=\"";
+
 /// The `data:` images in a document, in order.
 fn images(body: &str) -> Vec<&str> {
     body.match_indices("data:image/")
@@ -279,7 +321,7 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// The agent writes only the sections; the app adds the heading and the style, so every document looks the same.
 /// The text comes from a pull request, which anyone may have written: nothing in it may run or load.
-fn document_html(pull: &PullRequest, body: &str) -> Result<String, String> {
+fn document_html(pull: &PullRequest, head: &str, body: &str) -> Result<String, String> {
     let lower = body.to_ascii_lowercase();
     for tag in ["script", "meta", "iframe", "base", "link", "style", "form"] {
         if lower.contains(&format!("<{tag}")) {
@@ -294,6 +336,7 @@ fn document_html(pull: &PullRequest, body: &str) -> Result<String, String> {
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+{HEAD}{head}">
 <title>{title}</title>
 <style>
 {style}</style>
@@ -314,6 +357,7 @@ fn document_html(pull: &PullRequest, body: &str) -> Result<String, String> {
         number = pull.number,
         author = escape(&pull.author.login),
         url = escape(&pull.url),
+        head = escape(head),
     ))
 }
 
@@ -463,6 +507,40 @@ mod tests {
             .write_document(URL, &read.replace("전", "후"))
             .unwrap();
         assert_eq!(store.document_body(URL).unwrap(), body.replace("전", "후"));
+    }
+
+    #[test]
+    fn a_document_tells_what_changed_since_it_was_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        let since = |pull: &PullRequest| store.since_document(pull).split(':').next().unwrap();
+        let mut now = pull(URL);
+        store.replace(vec![now.clone()]).unwrap();
+        store.agent_reads(&now);
+        // Pushed while the agent was writing, and already in the list.
+        let mut pushed = now.clone();
+        pushed.head_ref_oid = "def".into();
+        store.replace(vec![pushed.clone()]).unwrap();
+        store.write_document(URL, "<p>1</p>").unwrap();
+
+        now.updated_at = "2020-01-01T00:00:00Z".into();
+        assert_eq!(since(&now), "변경 없음");
+        now.updated_at = "2999-01-01T00:00:00Z".into();
+        assert_eq!(since(&now), "코드 변경 없음");
+        assert_eq!(since(&pushed), "코드 변경됨");
+
+        // Changing the text without reading the pull request again does not make it newer.
+        let store = Store::open(dir.path().into()).unwrap();
+        store.replace(vec![pushed.clone()]).unwrap();
+        store.write_document(URL, "<p>2</p>").unwrap();
+        assert!(store.since_document(&pushed).starts_with("코드 변경됨"));
+
+        let path = store.document_path(URL);
+        let old = fs::read_to_string(&path).unwrap().replace(HEAD, "");
+        fs::write(&path, old).unwrap();
+        assert!(store.since_document(&now).starts_with("알 수 없음"));
+        now.updated_at = "2020-01-01T00:00:00Z".into();
+        assert!(store.since_document(&now).starts_with("변경 없음"));
     }
 
     #[test]

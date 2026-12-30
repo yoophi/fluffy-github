@@ -150,7 +150,11 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(links())
         .setup(|app| {
-            let store = Store::open(app.path().app_data_dir()?)?;
+            let dir = app.path().app_data_dir()?;
+            let store = Store::open(dir.clone())?;
+            if let Err(error) = agent::write_skills(&dir) {
+                eprintln!("Could not write the agents' skills: {error}");
+            }
             github::use_gh(store.gh());
             app.manage(store);
             app.manage(agent::windows(app.handle())?);

@@ -1,6 +1,6 @@
 //! Connection to the Agentic Workbench server, which runs the ACP agents.
 
-use std::path::Path;
+use std::{fs, path::Path};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use workbench_desktop_client::{AgentWindows, WindowConnection};
 
@@ -11,6 +11,24 @@ pub fn windows(app: &AppHandle) -> tauri::Result<AgentWindows> {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../vendor/agentic-workspace/target"),
         1430,
     ))
+}
+
+const SKILLS: [(&str, &str); 1] = [(
+    "pr-review-document",
+    include_str!("../skills/pr-review-document/SKILL.md"),
+)];
+
+/// Puts the app's skills where the agents look for those of the folder they work in: Claude in `.claude`, the others in
+/// `.agents`. Written at every start, so that they are the ones this version came with.
+pub fn write_skills(dir: &Path) -> std::io::Result<()> {
+    for home in [".claude", ".agents"] {
+        for (name, text) in SKILLS {
+            let dir = dir.join(home).join("skills").join(name);
+            fs::create_dir_all(&dir)?;
+            fs::write(dir.join("SKILL.md"), text)?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]

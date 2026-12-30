@@ -165,7 +165,13 @@ impl Tools {
         if !self.app.state::<Store>().contains(&args.url) {
             return failure("리뷰 요청 목록에 없는 PR입니다.");
         }
-        match tauri::async_runtime::spawn_blocking(move || github::read(&args.url)).await {
+        let app = self.app.clone();
+        let read = move || {
+            // Before the diff: a commit pushed in between then counts as newer than what was read.
+            app.state::<Store>().agent_reads(&github::pull(&args.url)?);
+            github::read(&args.url)
+        };
+        match tauri::async_runtime::spawn_blocking(read).await {
             Ok(Ok(found)) => text(found),
             Ok(Err(error)) => failure(error),
             Err(error) => failure(error.to_string()),
@@ -220,17 +226,25 @@ impl Tools {
     }
 
     #[tool(
-        description = "Read the document saved for a pull request, as the HTML that save_document takes. Read it before changing a document, then save the whole of it again. An image is given as src=\"kept-image-N\"; leave that as it is to keep the image."
+        description = "Read the document saved for a pull request, as the HTML that save_document takes. Read it before changing a document, then save the whole of it again. An image is given as src=\"kept-image-N\"; leave that as it is to keep the image. The answer has two parts: first what changed in the pull request since the document was written, checked on GitHub now, then the document."
     )]
     async fn read_document(&self, Parameters(args): Parameters<Target>) -> CallToolResult {
-        match self.app.state::<Store>().read_document(&args.url) {
-            Ok(body) => text(body),
-            Err(error) => failure(error),
-        }
+        let store = self.app.state::<Store>();
+        let body = match store.read_document(&args.url) {
+            Ok(body) => body,
+            Err(error) => return failure(error),
+        };
+        let since =
+            match tauri::async_runtime::spawn_blocking(move || github::pull(&args.url)).await {
+                Ok(Ok(pull)) => store.since_document(&pull).to_owned(),
+                Ok(Err(error)) => format!("확인하지 못함: {error}"),
+                Err(error) => format!("확인하지 못함: {error}"),
+            };
+        CallToolResult::success(vec![ContentBlock::text(since), ContentBlock::text(body)])
     }
 
     #[tool(
-        description = "Write the document the app shows for a pull request, replacing an earlier one. To change an existing one, start from read_document. Read the pull request first. Write in Korean for a reviewer who has not seen the code, using only what you read. Send only the sections as HTML: start with <p class=\"lead\"> (what changes for whom, in two or three sentences), then <h2> sections for 바뀐 내용, 먼저 볼 곳 (a table of files and why), 확인할 점 (risks and open questions, <div class=\"warn\"> for serious ones) and 검증 상태 (checks, reviews). Tables, lists, <pre><code>, <span class=\"tag\"> and links are styled by the app. For a chart write its Mermaid source, HTML-escaped, in <pre class=\"mermaid\">: the app draws it, so add no SVG or image of it and do not hide it in <details>. Write BDD scenarios as Gherkin, HTML-escaped, in <pre><code class=\"language-gherkin\">: the app shows the keywords apart and the tables as tables. Scripts, styles, forms and remote images are not allowed."
+        description = "Write the document the app shows for a pull request, replacing an earlier one. To change an existing one, start from read_document. Read the pull request first. What to write and in which order is in the pr-review-document skill, at .agents/skills/pr-review-document/SKILL.md in the folder you work in: read it first. Send only the sections as HTML: start with <p class=\"lead\">, then a <h2> for each section, and <div class=\"warn\"> for serious risks. Tables, lists, <pre><code>, <span class=\"tag\"> and links are styled by the app. For a chart write its Mermaid source, HTML-escaped, in <pre class=\"mermaid\">: the app draws it, so add no SVG or image of it and do not hide it in <details>. Write BDD scenarios as Gherkin, HTML-escaped, in <pre><code class=\"language-gherkin\">: the app shows the keywords apart and the tables as tables. Scripts, styles, forms and remote images are not allowed."
     )]
     async fn save_document(&self, Parameters(args): Parameters<Document>) -> CallToolResult {
         match self
