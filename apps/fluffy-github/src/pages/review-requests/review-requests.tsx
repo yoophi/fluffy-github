@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Menu } from "@tauri-apps/api/menu";
 import { Button, Checkbox, DocumentBar, IconButton, Input, Select, Toolbar } from "@yoophi/app-kit-react";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@yoophi/app-kit-react/panels";
-import { ArrowLeft, ArrowRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, RefreshCw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, RefreshCw, Settings, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { ago, approvedByMe, canApprove, clock, filters, groupings, inGroup, inPeriod, matches, periods, sections, status, statuses, type Filter, type Grouping, type Period, type PullRequest, type Status } from "../../entities/pull-request";
 import { bodyImages } from "../../entities/pull-request/images";
@@ -12,6 +12,7 @@ import { AgentChat } from "./agent-chat";
 import { ApproveDialog } from "./approve-dialog";
 import type { Details } from "./pull-details";
 import { PullView } from "./pull-view";
+import { SettingsDialog } from "./settings-dialog";
 import { StatusBadge } from "./status-badge";
 import { activeTab, closeOthers, closeTab, follow, move, moveTab, noTabs, openTab, readdress, setView, shownIn, type Tab } from "./tabs";
 import "./review-requests.css";
@@ -63,6 +64,7 @@ export function ReviewRequests() {
   const [approving, setApproving] = useState<PullRequest[]>([]);
   /** The attached ones the user took out of the next message, as `attachedKey`. Other ones are attached again. */
   const [detached, setDetached] = useState("");
+  const [settings, setSettings] = useState(false);
   const [conversation, setConversation] = useState(0);
   const agent = useReviewAgent(conversation);
 
@@ -249,6 +251,7 @@ export function ReviewRequests() {
           <Button size="sm" title={refreshed && `${refreshed}에 갱신함`} disabled={loading} onClick={() => void refresh()}>
             <RefreshCw className={loading ? "spin" : undefined} />{loading ? "갱신 중…" : "갱신"}
           </Button>
+          <IconButton aria-label="설정" title="설정" onClick={() => setSettings(true)}><Settings size={16} /></IconButton>
         </Toolbar>
       </DocumentBar>
       <ResizablePanelGroup orientation="horizontal" className="reviews-panels" onLayoutChanged={(_, { isUserInteraction }) => { if (isUserInteraction) saveWidths(); }}>
@@ -332,6 +335,7 @@ export function ReviewRequests() {
         </ResizablePanel>
       </ResizablePanelGroup>
       {approving.length > 0 && <ApproveDialog pulls={approving} approved={approved} close={() => setApproving([])} />}
+      {settings && <SettingsDialog saved={() => void refresh()} close={() => setSettings(false)} />}
     </main>
   );
 }

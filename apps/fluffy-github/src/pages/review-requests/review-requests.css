@@ -114,15 +114,17 @@ li[data-approved] .list-commented { left: 0; }
 .diff-lines [data-kind="del"] { background: color-mix(in srgb, var(--destructive) 12%, var(--card)); }
 .diff-lines [data-kind="hunk"] { background: var(--muted); }
 .diff-lines :is([data-kind="hunk"], [data-kind="note"]) code { color: var(--muted-foreground); }
-.approve { width: min(520px, calc(100vw - 48px)); max-height: 80vh; margin: auto; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: inherit; font-size: 13px; }
-.approve::backdrop { background: rgb(0 0 0 / .35); }
-.approve h2 { font-size: 15px; font-weight: 650; }
-.approve > p { margin-top: 6px; color: var(--muted-foreground); word-break: keep-all; }
-.approve ul { display: grid; gap: 10px; margin: 14px 0; }
-.approve li > :is(b, span) { display: block; overflow-wrap: anywhere; }
-.approve li > b { font-weight: 600; }
-.approve li > span { color: var(--muted-foreground); font-size: 12px; }
-.approve > div { position: sticky; bottom: -18px; display: flex; justify-content: flex-end; gap: 6px; padding: 8px 0; background: var(--card); }
+.dialog { width: min(520px, calc(100vw - 48px)); max-height: 80vh; margin: auto; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: inherit; font-size: 13px; }
+.dialog::backdrop { background: rgb(0 0 0 / .35); }
+.dialog h2 { font-size: 15px; font-weight: 650; }
+.dialog > p { margin-top: 6px; color: var(--muted-foreground); word-break: keep-all; }
+.dialog ul { display: grid; gap: 10px; margin: 14px 0; }
+.dialog li > :is(b, span) { display: block; overflow-wrap: anywhere; }
+.dialog li > b { font-weight: 600; }
+.dialog li > span { color: var(--muted-foreground); font-size: 12px; }
+.dialog form { display: grid; gap: 6px; margin-top: 14px; }
+.dialog form > span { display: flex; gap: 6px; }
+.dialog > div { position: sticky; bottom: -18px; display: flex; justify-content: flex-end; gap: 6px; padding: 8px 0; background: var(--card); }
 .document iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
 .document-empty { display: grid; justify-items: center; align-content: center; gap: 12px; flex: 1; padding: 24px; color: var(--muted-foreground); text-align: center; }
 .document-empty p { max-width: 300px; word-break: keep-all; }

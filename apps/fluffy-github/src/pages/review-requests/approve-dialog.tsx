@@ -30,7 +30,7 @@ export function ApproveDialog({ pulls, approved, close }: { pulls: PullRequest[]
   }
 
   return (
-    <dialog ref={dialog} className="approve" aria-labelledby="approve-title" onCancel={event => { if (running) event.preventDefault(); }} onClose={close}>
+    <dialog ref={dialog} className="dialog" aria-labelledby="approve-title" onCancel={event => { if (running) event.preventDefault(); }} onClose={close}>
       <h2 id="approve-title">PR {left.length}건을 승인할까요?</h2>
       <p>GitHub에 내 이름으로 승인이 남습니다. 자동 병합이 켜진 PR은 바로 병합될 수 있습니다.</p>
       <ul>

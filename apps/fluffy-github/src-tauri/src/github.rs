@@ -1,7 +1,14 @@
 //! Everything read from or written to GitHub goes through the `gh` CLI, which owns the login.
 
 use serde::{Deserialize, Serialize};
-use std::process::{Command, Stdio};
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::RwLock,
+};
+
+/// The `gh` the user chose in the settings.
+static CHOSEN: RwLock<Option<PathBuf>> = RwLock::new(None);
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -254,20 +261,53 @@ fn cut(text: &str, limit: usize) -> String {
     }
 }
 
-fn gh(args: &[&str]) -> Result<String, String> {
-    // An app started from Finder does not get the shell's PATH.
-    let path = format!(
+/// An app started from Finder does not get the shell's PATH.
+fn search_path() -> String {
+    format!(
         "/opt/homebrew/bin:/usr/local/bin:{}",
         std::env::var("PATH").unwrap_or_default()
-    );
-    let output = Command::new("gh")
+    )
+}
+
+/// The `gh` that is used unless the user chose another.
+pub fn find_gh() -> Option<PathBuf> {
+    std::env::split_paths(&search_path())
+        .map(|dir| dir.join("gh"))
+        .find(|path| path.is_file())
+}
+
+/// Uses this `gh` from now on, or the one found if none is given.
+pub fn use_gh(path: Option<PathBuf>) {
+    *CHOSEN.write().unwrap() = path;
+}
+
+/// Whether the file is a `gh` that runs.
+pub fn check_gh(path: &Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err("/로 시작하는 절대 경로를 적으세요.".into());
+    }
+    let output = Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("{}: 실행하지 못했습니다. ({error})", path.display()))?;
+    if output.status.success() && output.stdout.starts_with(b"gh version ") {
+        Ok(())
+    } else {
+        Err(format!("{}: gh가 아닙니다.", path.display()))
+    }
+}
+
+fn gh(args: &[&str]) -> Result<String, String> {
+    let chosen = CHOSEN.read().unwrap().clone();
+    let output = Command::new(chosen.unwrap_or_else(|| "gh".into()))
         .args(args)
-        .env("PATH", path)
+        .env("PATH", search_path())
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(Stdio::null())
         .output()
         .map_err(|error| {
-            format!("gh를 실행하지 못했습니다. brew install gh로 설치했는지 확인하세요. ({error})")
+            format!("gh를 실행하지 못했습니다. 설치했는지, 설정의 gh 경로가 맞는지 확인하세요. ({error})")
         })?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
@@ -312,6 +352,20 @@ mod tests {
             "https://example.com/acme/app/pull/12",
         ] {
             assert!(api_path(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn only_an_absolute_path_to_a_gh_that_runs_can_be_chosen() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let gh = dir.path().join("my gh");
+        std::fs::write(&gh, "#!/bin/sh\necho gh version 2.0.0\n").unwrap();
+        assert!(check_gh(&gh).is_err(), "not executable");
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(check_gh(&gh), Ok(()));
+        for other in ["gh", "/bin/echo", "/nowhere/gh", "/tmp"] {
+            assert!(check_gh(Path::new(other)).is_err(), "{other}");
         }
     }
 

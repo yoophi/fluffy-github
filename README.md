@@ -20,7 +20,7 @@
 
 ## 준비
 
-- `gh`를 설치하고 `gh auth login`으로 로그인합니다.
+- `gh`를 설치하고 `gh auth login`으로 로그인합니다. Homebrew로 설치한 `gh`는 앱이 알아서 찾습니다. 다른 곳에 있으면 오른쪽 위 **설정**에서 절대 경로를 적거나 파일을 고르세요. Finder에서 연 앱은 터미널의 `PATH`를 받지 못합니다.
 - 에이전트를 쓰려면 Agentic Workbench 앱이 `/Applications`에 있어야 합니다. 없어도 목록은 보입니다.
 
 ## 개발
@@ -54,7 +54,7 @@ open /Applications/fluffy-github.app
 | 파일 (`apps/fluffy-github`) | 하는 일 |
 |---|---|
 | `src-tauri/src/github.rs` | `gh` 실행. 앱이 GitHub를 읽고 쓰는 곳은 여기뿐이고, 쓰는 기능은 승인 하나입니다 |
-| `src-tauri/src/store.rs` | 분류와 문서 저장 (`~/Library/Application Support/com.yoophi.fluffy-github`) |
+| `src-tauri/src/store.rs` | 분류, 문서, 설정 저장 (`~/Library/Application Support/com.yoophi.fluffy-github`) |
 | `src-tauri/src/mcp.rs` | 에이전트가 쓰는 도구 7개: 목록, 화면에 보이는 목록과 체크, PR 읽기, 분류, 선택, 문서 읽기, 문서 저장 |
 | `src-tauri/src/agent.rs` | Agentic Workbench 서버 연결 |
 | `src/pages/review-requests` | 목록, 문서, 채팅 화면 |
