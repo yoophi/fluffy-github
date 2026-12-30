@@ -11,6 +11,7 @@ import { useReviewAgent } from "../../features/agent-chat";
 import { AgentChat } from "./agent-chat";
 import { ApproveDialog } from "./approve-dialog";
 import { CardDialog } from "./card-dialog";
+import { LabelChip } from "./labels";
 import type { Details } from "./pull-details";
 import { PullView } from "./pull-view";
 import { SettingsDialog } from "./settings-dialog";
@@ -140,6 +141,7 @@ export function ReviewRequests() {
   // The checked ones, or else the one being read.
   const attached = picked.length ? picked : open ? [open] : [];
   const attachedKey = attached.map(pull => pull.url).join(" ");
+  const labelNames = [...new Set(["자동 승인 위험 없음", ...pulls.flatMap(pull => pull.labels?.map(label => label.name) ?? [])])].sort();
   const unsorted = pulls.filter(pull => inGroup(pull, "unsorted")).length;
 
   /** Reads the pull request again and updates its row. */
@@ -190,6 +192,9 @@ export function ReviewRequests() {
 
   const ask = (text: string, about: PullRequest[]) => void agent.submit(text, about.map(mention));
   const write = (about: PullRequest[]) => ask("이 PR을 읽고 문서로 만들어 줘.", about);
+
+  const setLabel = (url: string, name: string, on: boolean) =>
+    void invoke<PullRequest[]>("set_label", { url, name, on }).then(setPulls, reason => setError(String(reason)));
 
   function switchView(board: boolean) {
     setBoard(board);
@@ -249,7 +254,8 @@ export function ReviewRequests() {
     </div>;
     if (pull) return <PullView pull={pull} details={read?.details} loading={!!read?.loading} error={read?.error ?? ""} refresh={() => void load(url)} approve={() => setApproving([pull])}
       view={tab.view} setView={view => setOpened(tabs => setView(tabs, view))} nav={nav} openPull={followLink}
-      write={agent.agent && pulls.includes(pull) ? () => write([pull]) : undefined} />;
+      write={agent.agent && pulls.includes(pull) ? () => write([pull]) : undefined}
+      labels={labelNames} setLabel={pulls.includes(pull) ? (name, on) => setLabel(url, name, on) : undefined} />;
     return <section className="document">
       <header className="document-head">{nav}</header>
       {read?.error ? <p className="error" role="alert">{read.error} <a href={url}>브라우저에서 열기</a></p> : <p className="list-empty">PR을 불러오는 중…</p>}
@@ -273,6 +279,7 @@ export function ReviewRequests() {
           <span className="list-number">#{pull.number}</span>
           <span className="list-author">{pull.author.login}</span>
         </span>
+        {pull.labels && <span className="labels">{pull.labels.map(label => <LabelChip key={label.name} label={label} pull={pull} />)}</span>}
         {pull.sorted && <span className="list-note" data-group={pull.sorted.group}>{pull.sorted.note}</span>}
       </button>
     </li>
@@ -291,7 +298,7 @@ export function ReviewRequests() {
 
   const head = (
     <div className="list-head">
-      <Input type="search" aria-label="PR 찾기" placeholder="제목, 저장소, 작성자" value={query} onChange={event => setQuery(event.target.value)} />
+      <Input type="search" aria-label="PR 찾기" placeholder="제목, 저장소, 작성자, 라벨" value={query} onChange={event => setQuery(event.target.value)} />
       <div className="list-filters" role="group" aria-label="분류">
         {filters.map(item => <button type="button" key={item.id} aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
           {item.label} <span>{found.filter(pull => inGroup(pull, item.id)).length}</span>

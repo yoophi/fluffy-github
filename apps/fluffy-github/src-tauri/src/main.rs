@@ -25,6 +25,14 @@ fn set_sidebar(store: State<Store>, sidebar: store::Sidebar) {
     store.set_sidebar(sidebar);
 }
 
+/// Labels stay in this app; GitHub's own are not touched.
+#[tauri::command(async)]
+fn set_label(store: State<Store>, url: String, name: String, on: bool) -> Result<Vec<Row>, String> {
+    let note = on.then(String::new);
+    store.label(vec![(url, name, note)], false)?;
+    store.rows()
+}
+
 #[derive(serde::Serialize)]
 struct Opened {
     pull: github::PullRequest,
@@ -171,6 +179,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             refresh,
             set_sidebar,
+            set_label,
             read_details,
             read_diff,
             approve,

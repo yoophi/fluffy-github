@@ -5,15 +5,16 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ago, approvedByMe, isStale, type PullRequest } from "../../entities/pull-request";
 import type { FileDiff } from "../../entities/pull-request/diff";
 import { drawCharts } from "./draw-charts";
+import { LabelEditor } from "./labels";
 import { PullDetails, type Details } from "./pull-details";
 import { PullDiff } from "./pull-diff";
 import { StatusBadge } from "./status-badge";
 import type { View } from "./tabs";
 
 /** A pull request's details and changes from GitHub, and the document the agent wrote about it. */
-export function PullView({ pull, details, loading, error: failure, refresh, approve, view, setView, write, openPull, nav }: {
+export function PullView({ pull, details, loading, error: failure, refresh, approve, view, setView, write, labels, setLabel, openPull, nav }: {
   pull: PullRequest; details?: Details; loading: boolean; error: string; refresh: () => void; approve: () => void;
-  view: View; setView: (view: View) => void; write?: () => void; openPull: (url: string, newTab: boolean) => void; nav: ReactNode;
+  view: View; setView: (view: View) => void; write?: () => void; labels: string[]; setLabel?: (name: string, on: boolean) => void; openPull: (url: string, newTab: boolean) => void; nav: ReactNode;
 }) {
   const [html, setHtml] = useState("");
   const [error, setError] = useState("");
@@ -44,6 +45,7 @@ export function PullView({ pull, details, loading, error: failure, refresh, appr
         <div>
           <p>{pull.repository.nameWithOwner} #{pull.number} · {pull.author.login} · {ago(pull.updatedAt)} <StatusBadge pull={pull} /></p>
           <h2>{pull.title}</h2>
+          {setLabel && <LabelEditor pull={pull} names={labels} setLabel={setLabel} />}
         </div>
         <Button variant="outline" size="sm" disabled={loading} onClick={refresh}><RefreshCw className={loading ? "spin" : undefined} />{loading ? "읽는 중…" : "상세 갱신"}</Button>
         {pull.state === "OPEN" && <Button size="sm" disabled={loading || approvedByMe(pull)} onClick={approve}><Check />{approvedByMe(pull) ? "승인함" : "승인"}</Button>}
