@@ -96,6 +96,8 @@ li[data-approved] .list-commented { left: 0; }
 .error :is(a, button) { text-decoration: underline; cursor: pointer; }
 .document-head > div:not(.nav) { flex: 1 1 240px; min-width: 0; }
 .document-head p { color: var(--muted-foreground); font-size: 12px; }
+.document-head .approvers { display: flex; align-items: center; gap: 4px; margin-top: 2px; color: #1a7f37; overflow-wrap: anywhere; }
+.approvers svg { flex: none; }
 .document-head .badge + .badge { margin-left: 4px; vertical-align: middle; }
 .document-head h2 { font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
 .document-stale { padding: 6px 16px; background: color-mix(in srgb, var(--warning) 12%, var(--card)); font-size: 12px; }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ago, clock, inGroup, inPeriod, isStale, matches, pullUrl, sections, status, type PullRequest } from "./index.ts";
+import { ago, approvers, clock, inGroup, inPeriod, isStale, matches, pullUrl, sections, status, type PullRequest } from "./index.ts";
 
 const pull: PullRequest = {
   number: 7, title: "Fix refund", url: "https://github.com/acme/app/pull/7", isDraft: false,
@@ -55,6 +55,12 @@ test("the end of a pull request outranks its review", () => {
   assert.equal(status({ ...pull, reviewDecision: "APPROVED", state: "MERGED" }), "merged");
   assert.equal(status({ ...pull, state: "CLOSED" }), "closed");
   assert.ok(!inGroup({ ...pull, state: "MERGED" }, "unsorted"));
+});
+
+test("those who approve are the ones whose last decision is an approval", () => {
+  const reviews = ["kim APPROVED", "lee APPROVED", "park CHANGES_REQUESTED", "choi COMMENTED", "jung DISMISSED", "kim COMMENTED", "lee CHANGES_REQUESTED", "park APPROVED", "kim APPROVED"]
+    .map(item => item.split(" ")).map(([author, state]) => ({ author, state }));
+  assert.deepEqual(approvers(reviews), ["kim", "park"]);
 });
 
 test("links into a pull request lead to it, other links do not", () => {
