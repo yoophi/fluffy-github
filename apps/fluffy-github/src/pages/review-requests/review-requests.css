@@ -54,6 +54,12 @@ li[data-approved] .list-commented { left: 0; }
 .badge[data-status] { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-color: var(--edge); color: var(--tone); font-size: 12px; font-weight: 500; line-height: 18px; vertical-align: middle; }
 .badge > svg { width: 1em; height: 1em; fill: currentColor; }
 .badge:is([data-status="merged"], [data-status="closed"], [data-status="draft"]) { border-color: var(--tone); background: var(--tone); color: #fff; font-weight: 600; }
+.labels { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+.label { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 0 7px; border: 1px solid #1f6f78; border-radius: 999px; background: #e3f3f4; color: #17545b; font-size: 11px; line-height: 18px; }
+.label[data-old] { border-style: dashed; background: none; color: var(--muted-foreground); }
+.label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.label button { flex: none; padding: 1px; border-radius: 4px; cursor: pointer; }
+.labels input { width: 110px; padding: 0 7px; border: 1px dashed var(--border); border-radius: 999px; background: none; font-size: 11px; line-height: 18px; }
 .list-note { display: block; margin-top: 3px; padding-left: 8px; border-left: 3px solid var(--border); font-size: 12px; line-height: 1.45; }
 .list-note[data-group="now"] { border-color: var(--warning); }
 .list-note[data-group="later"] { border-color: var(--success); }

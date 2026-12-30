@@ -1,5 +1,7 @@
 export type Group = "now" | "later" | "skip";
 
+export type Label = { name: string; note: string; head: string };
+
 export type PullRequest = {
   number: number;
   title: string;
@@ -18,6 +20,8 @@ export type PullRequest = {
   author: { login: string };
   repository: { nameWithOwner: string };
   sorted?: { group: Group; note: string };
+  /** Marks that only this app shows, each with the commit it was given for. */
+  labels?: Label[];
   /** When its document was written, in milliseconds since 1970. */
   document?: number;
 };
@@ -75,9 +79,9 @@ export function inPeriod(pull: PullRequest, period: Period, from: string, to: st
   return !days || at >= now - days * 24 * 60 * 60_000;
 }
 
-/** Every word must appear in the title, repository, author, number or note. */
+/** Every word must appear in the title, repository, author, number, labels or note. */
 export function matches(pull: PullRequest, query: string) {
-  const text = `${pull.title} ${pull.repository.nameWithOwner} ${pull.author.login} #${pull.number} ${pull.sorted?.note ?? ""}`.toLowerCase();
+  const text = `${pull.title} ${pull.repository.nameWithOwner} ${pull.author.login} #${pull.number} ${pull.labels?.map(label => label.name).join(" ") ?? ""} ${pull.sorted?.note ?? ""}`.toLowerCase();
   return query.toLowerCase().split(/\s+/).every(word => text.includes(word));
 }
 

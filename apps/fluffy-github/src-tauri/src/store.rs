@@ -1,7 +1,7 @@
 //! The review requests last read from GitHub, with what the agent added to them.
 
 use crate::github::PullRequest;
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs,
@@ -28,12 +28,24 @@ pub struct Sorted {
     pub note: String,
 }
 
+/// A mark that only this app shows.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Label {
+    pub name: String,
+    /// Why the agent gave it.
+    pub note: String,
+    /// The commit it was given for: one that says a pull request is safe says nothing about later commits.
+    pub head: String,
+}
+
 #[derive(Clone, Serialize)]
 pub struct Row {
     #[serde(flatten)]
     pub pull: PullRequest,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sorted: Option<Sorted>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<Label>,
     /// When its document was written, in milliseconds since 1970.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document: Option<u64>,
@@ -62,6 +74,7 @@ struct Settings {
 }
 
 type Groups = BTreeMap<String, Sorted>;
+type Labels = BTreeMap<String, Vec<Label>>;
 /// Rows with whether each is checked.
 type Shown = Vec<(Row, bool)>;
 
@@ -78,12 +91,14 @@ impl Store {
 
     pub fn rows(&self) -> Result<Vec<Row>, String> {
         let pulls = self.pulls.lock().unwrap();
-        let mut groups = self.groups()?;
+        let mut groups: Groups = self.load("groups")?;
+        let mut labels: Labels = self.load("labels")?;
         Ok(pulls
             .iter()
             .map(|pull| Row {
                 pull: pull.clone(),
                 sorted: groups.remove(&pull.url),
+                labels: labels.remove(&pull.url).unwrap_or_default(),
                 document: written(&self.document_path(&pull.url)),
             })
             .collect())
@@ -118,14 +133,14 @@ impl Store {
     /// request, so its old group is forgotten; its document stays.
     pub fn replace(&self, found: Vec<PullRequest>) -> Result<(), String> {
         let mut pulls = self.pulls.lock().unwrap();
-        let mut groups = self.groups()?;
+        let mut groups: Groups = self.load("groups")?;
         let before = groups.len();
         groups.retain(|url, _| found.iter().any(|pull| &pull.url == url));
         *pulls = found;
         if groups.len() == before {
             return Ok(());
         }
-        self.save(&groups)
+        self.save("groups", &groups)
     }
 
     /// Puts newer data about one pull request in its place in the list, if it is there.
@@ -139,7 +154,7 @@ impl Store {
     /// Returns the URLs that are not in the list.
     pub fn sort(&self, items: Vec<(String, Sorted)>) -> Result<Vec<String>, String> {
         let pulls = self.pulls.lock().unwrap();
-        let mut groups = self.groups()?;
+        let mut groups: Groups = self.load("groups")?;
         let mut unknown = Vec::new();
         for (url, sorted) in items {
             if pulls.iter().any(|pull| pull.url == url) {
@@ -148,7 +163,40 @@ impl Store {
                 unknown.push(url);
             }
         }
-        self.save(&groups)?;
+        self.save("groups", &groups)?;
+        Ok(unknown)
+    }
+
+    /// Gives labels, each as address, name and reason, or takes one off where there is no reason. Returns the URLs
+    /// that are not in the list.
+    pub fn label(
+        &self,
+        items: Vec<(String, String, Option<String>)>,
+        by_agent: bool,
+    ) -> Result<Vec<String>, String> {
+        let pulls = self.pulls.lock().unwrap();
+        let read = self.read.lock().unwrap();
+        let mut labels: Labels = self.load("labels")?;
+        let mut unknown = Vec::new();
+        for (url, name, note) in items {
+            let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            if name.is_empty() || name.chars().count() > 40 {
+                return Err("라벨 이름은 1~40자로 쓰세요.".into());
+            }
+            let Some(pull) = pulls.iter().find(|pull| pull.url == url) else {
+                unknown.push(url);
+                continue;
+            };
+            let head = read.get(&url).filter(|_| by_agent);
+            let given = labels.entry(url).or_default();
+            given.retain(|label| label.name != name);
+            if let Some(note) = note {
+                let head = head.unwrap_or(&pull.head_ref_oid).clone();
+                given.push(Label { name, note, head });
+            }
+        }
+        labels.retain(|_, given| !given.is_empty());
+        self.save("labels", &labels)?;
         Ok(unknown)
     }
 
@@ -270,25 +318,25 @@ impl Store {
         write(&self.dir.join("settings.json"), &json)
     }
 
-    fn groups(&self) -> Result<Groups, String> {
-        let path = self.dir.join("groups.json");
+    fn load<T: Default + DeserializeOwned>(&self, name: &str) -> Result<T, String> {
+        let path = self.dir.join(format!("{name}.json"));
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Groups::new()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
         serde_json::from_slice(&bytes).or_else(|error| {
             eprintln!("Could not read {}: {error}", path.display());
             // Kept aside, so the next save does not replace it.
-            fs::rename(&path, self.dir.join("groups.broken.json"))
-                .map(|()| Groups::new())
+            fs::rename(&path, self.dir.join(format!("{name}.broken.json")))
+                .map(|()| T::default())
                 .map_err(|error| format!("{}: {error}", path.display()))
         })
     }
 
-    fn save(&self, groups: &Groups) -> Result<(), String> {
-        let json = serde_json::to_vec_pretty(groups).map_err(|error| error.to_string())?;
-        write(&self.dir.join("groups.json"), &json)
+    fn save(&self, name: &str, value: &impl Serialize) -> Result<(), String> {
+        let json = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
+        write(&self.dir.join(format!("{name}.json")), &json)
     }
 }
 
@@ -541,6 +589,43 @@ mod tests {
         assert!(store.since_document(&now).starts_with("알 수 없음"));
         now.updated_at = "2020-01-01T00:00:00Z".into();
         assert!(store.since_document(&now).starts_with("변경 없음"));
+    }
+
+    #[test]
+    fn a_label_survives_a_restart_and_keeps_the_commit_it_was_given_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        let mut now = pull(URL);
+        store.agent_reads(&now);
+        now.head_ref_oid = "def".into();
+        store.replace(vec![now.clone()]).unwrap();
+        let give = |url: &str, name: &str, by_agent| {
+            store.label(
+                vec![(url.into(), name.into(), Some("문구".into()))],
+                by_agent,
+            )
+        };
+        assert_eq!(give("https://x", "위험 없음", true).unwrap(), ["https://x"]);
+        assert!(give(URL, "  ", true).is_err());
+        give(URL, " 위험  없음 ", true).unwrap();
+        give(URL, "위험 없음", true).unwrap();
+        give(URL, "내일", false).unwrap();
+
+        let store = Store::open(dir.path().into()).unwrap();
+        store.replace(vec![now]).unwrap();
+        let labels = || store.rows().unwrap().remove(0).labels;
+        let found: Vec<_> = labels().into_iter().map(|l| (l.name, l.head)).collect();
+        assert_eq!(
+            found,
+            [
+                ("위험 없음".into(), "abc".into()),
+                ("내일".into(), "def".to_string())
+            ]
+        );
+        store
+            .label(vec![(URL.into(), "위험 없음".into(), None)], true)
+            .unwrap();
+        assert_eq!(labels().len(), 1);
     }
 
     #[test]

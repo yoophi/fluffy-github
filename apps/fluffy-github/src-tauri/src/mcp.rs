@@ -54,6 +54,24 @@ struct Sort {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct LabelItem {
+    url: String,
+    /// Up to 40 characters. Use a name already in the list when it fits.
+    label: String,
+    /// The reason in one short Korean sentence, shown with the label.
+    #[serde(default)]
+    note: String,
+    /// Takes the label off instead.
+    #[serde(default)]
+    remove: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Labels {
+    items: Vec<LabelItem>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct Select {
     /// The URLs of the pull requests to select, as listed. Empty clears the selection.
     urls: Vec<String>,
@@ -98,6 +116,17 @@ fn line(row: &Row) -> String {
     if let Some(sorted) = &row.sorted {
         line += &format!(" | {:?}: {}", sorted.group, sorted.note);
     }
+    if !row.labels.is_empty() {
+        let labels: Vec<_> = row
+            .labels
+            .iter()
+            .map(|label| {
+                let old = label.head != pull.head_ref_oid;
+                format!("{}{}", label.name, if old { " (older commit)" } else { "" })
+            })
+            .collect();
+        line += &format!(" | labels: {}", labels.join(", "));
+    }
     if row.document.is_some() {
         line += " | has document";
     }
@@ -113,7 +142,7 @@ impl rmcp::ServerHandler for Tools {}
 #[tool_router]
 impl Tools {
     #[tool(
-        description = "List the pull requests waiting for the user's review and those finished in the last day, latest first, one per line: URL, title, author, last update, state and review decision, then the user's own review, draft, the group and note given earlier, and whether it has a document."
+        description = "List the pull requests waiting for the user's review and those finished in the last day, latest first, one per line: URL, title, author, last update, state and review decision, then the user's own review, draft, the group and note given earlier, the app's labels (`older commit` after one given before the latest commit), and whether it has a document."
     )]
     async fn list_pull_requests(&self, Parameters(args): Parameters<List>) -> CallToolResult {
         let rows = match self.app.state::<Store>().rows() {
@@ -199,6 +228,28 @@ impl Tools {
                         unknown.join(", ")
                     ))
                 }
+            }
+            Err(error) => failure(error),
+        }
+    }
+
+    #[tool(
+        description = "Give pull requests a label, or take one off with `remove`. The labels are the user's own marks in this app: they are not GitHub's labels, and nobody else sees them. Giving one again replaces its note. To tell which pull requests are safe to approve without a person, read the pr-approval-check skill first, at .agents/skills/pr-approval-check/SKILL.md in the folder you work in. A label approves nothing. Send up to 50 items per call."
+    )]
+    async fn label_pull_requests(&self, Parameters(args): Parameters<Labels>) -> CallToolResult {
+        let total = args.items.len();
+        let items = args.items.into_iter().map(|item| {
+            let note = (!item.remove).then_some(item.note);
+            (item.url, item.label, note)
+        });
+        match self.app.state::<Store>().label(items.collect(), true) {
+            Ok(unknown) => {
+                self.changed();
+                let mut answer = format!("라벨 {}건을 바꿨습니다.", total - unknown.len());
+                if !unknown.is_empty() {
+                    answer += &format!(" 목록에 없는 주소: {}", unknown.join(", "));
+                }
+                text(answer)
             }
             Err(error) => failure(error),
         }

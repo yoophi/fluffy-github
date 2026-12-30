@@ -13,10 +13,16 @@ pub fn windows(app: &AppHandle) -> tauri::Result<AgentWindows> {
     ))
 }
 
-const SKILLS: [(&str, &str); 1] = [(
-    "pr-review-document",
-    include_str!("../skills/pr-review-document/SKILL.md"),
-)];
+const SKILLS: [(&str, &str); 2] = [
+    (
+        "pr-review-document",
+        include_str!("../skills/pr-review-document/SKILL.md"),
+    ),
+    (
+        "pr-approval-check",
+        include_str!("../skills/pr-approval-check/SKILL.md"),
+    ),
+];
 
 /// Puts the app's skills where the agents look for those of the folder they work in: Claude in `.claude`, the others in
 /// `.agents`. Written at every start, so that they are the ones this version came with.
