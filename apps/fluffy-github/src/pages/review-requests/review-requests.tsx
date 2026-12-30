@@ -10,6 +10,7 @@ import { bodyImages } from "../../entities/pull-request/images";
 import { useReviewAgent } from "../../features/agent-chat";
 import { AgentChat } from "./agent-chat";
 import { ApproveDialog } from "./approve-dialog";
+import { due, loadAutomatic, saveAutomatic, tasks } from "./automatic";
 import { CardDialog } from "./card-dialog";
 import { LabelChip } from "./labels";
 import type { Details } from "./pull-details";
@@ -118,6 +119,23 @@ export function ReviewRequests() {
     const timer = setTimeout(() => void refresh(), refreshEvery);
     return () => clearTimeout(timer);
   }, [loading]);
+
+  // After each refresh, asks the agent about what came in. A busy agent is asked after the next one.
+  const ready = !!agent.agent;
+  useEffect(() => {
+    if (loading || !ready || agent.queue.length || ["creating", "busy", "closing"].includes(agent.session?.status ?? "")
+      || ["reconnecting", "disconnected"].includes(agent.connection ?? "")) return;
+    void (async () => {
+      for (const task of tasks) {
+        const automatic = loadAutomatic();
+        const found = due(task, automatic, pulls);
+        if (!found.length) continue;
+        // Before it is sent, and kept if the agent fails later: asking again every time would spend the user's plan.
+        saveAutomatic({ ...automatic, [task.id]: [...automatic[task.id] ?? [], ...found.map(pull => pull.url)] });
+        if (!(await agent.submit(task.prompt, found.map(mention)))) return saveAutomatic(automatic);
+      }
+    })();
+  }, [loading, ready]);
 
   const searched = pulls.filter(pull => matches(pull, query) && inPeriod(pull, period, from, to));
   const found = searched.filter(pull => !wanted || status(pull) === wanted);
@@ -409,7 +427,7 @@ export function ReviewRequests() {
         </ResizablePanel>
       </ResizablePanelGroup>
       {approving.length > 0 && <ApproveDialog pulls={approving} approved={approved} close={() => setApproving([])} />}
-      {settings && <SettingsDialog saved={() => void refresh()} close={() => setSettings(false)} />}
+      {settings && <SettingsDialog pulls={refreshed ? pulls : undefined} saved={() => void refresh()} close={() => setSettings(false)} />}
     </main>
   );
 }
