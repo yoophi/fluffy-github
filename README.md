@@ -37,6 +37,18 @@ pnpm release:mac  # target/release/bundle/macos/fluffy-github.app
 
 `tauri dev --runner cargo-gc`는 Rust 코드가 바뀌어 다시 시작할 때 이전 앱을 끄지 않습니다. 창이 여러 개 보이면 오래된 것을 직접 닫으세요.
 
+## 버전 정책과 macOS 릴리스 설치
+
+다른 fluffy 앱과 같이 CalVer `YYYY.M.PATCH`를 사용합니다. 월은 앞에 0을 붙이지 않고, PATCH는 매월 0에서 시작해 같은 달에 릴리스할 때마다 1씩 올립니다. 2026년 12월의 첫 릴리스는 `2026.12.0`, 그다음은 `2026.12.1`입니다. 버전을 적는 파일과 커밋·태그 규칙은 [AGENTS.md](AGENTS.md#releases)에 있습니다.
+
+```sh
+pnpm check-types && pnpm test
+pnpm release:mac
+# 실행 중인 앱을 끄고, 기존 /Applications/fluffy-github.app이 있으면 휴지통으로 옮긴 뒤 설치합니다.
+ditto target/release/bundle/macos/fluffy-github.app /Applications/fluffy-github.app
+open /Applications/fluffy-github.app
+```
+
 ## 구조
 
 | 파일 (`apps/fluffy-github`) | 하는 일 |
