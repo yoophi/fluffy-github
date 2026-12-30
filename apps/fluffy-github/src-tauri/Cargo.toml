@@ -9,6 +9,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 axum = "0.8"
+chrono = { version = "0.4", default-features = false }
 rmcp = { version = "3", default-features = false, features = ["macros", "schemars", "server", "transport-streamable-http-server"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

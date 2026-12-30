@@ -1293,6 +1293,7 @@ name = "fluffy-github"
 version = "2026.12.0"
 dependencies = [
  "axum 0.8.9",
+ "chrono",
  "rmcp",
  "schemars 1.2.3",
  "serde",
