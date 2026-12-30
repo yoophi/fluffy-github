@@ -156,7 +156,8 @@ export function ReviewRequests() {
   }, []);
 
   const show = useCallback((url: string) => {
-    setOpened(tabs => openTab(board ? noTabs : tabs, url));
+    // The board has one dialog: a link in the chat goes on in it, and "back" returns.
+    setOpened(tabs => board && activeTab(tabs) ? follow(tabs, url) : openTab(tabs, url));
     setDetached("");
     void load(url);
   }, [board, load]);
@@ -234,10 +235,7 @@ export function ReviewRequests() {
     </div>;
     if (pull) return <PullView pull={pull} details={read?.details} loading={!!read?.loading} error={read?.error ?? ""} refresh={() => void load(url)} approve={() => setApproving([pull])}
       view={tab.view} setView={view => setOpened(tabs => setView(tabs, view))} nav={nav} openPull={followLink}
-      write={agent.agent && pulls.includes(pull) ? () => {
-        write([pull]);
-        setCard(noTabs); // The dialog would hide the agent's answer and its questions.
-      } : undefined} />;
+      write={agent.agent && pulls.includes(pull) ? () => write([pull]) : undefined} />;
     return <section className="document">
       <header className="document-head">{nav}</header>
       {read?.error ? <p className="error" role="alert">{read.error} <a href={url}>브라우저에서 열기</a></p> : <p className="list-empty">PR을 불러오는 중…</p>}
@@ -335,7 +333,7 @@ export function ReviewRequests() {
       </DocumentBar>
       <ResizablePanelGroup orientation="horizontal" className="reviews-panels" onLayoutChanged={(_, { isUserInteraction }) => { if (isUserInteraction) saveWidths(); }}>
         {board ? <ResizablePanel id="board" minSize="320px">
-          <section className="list" aria-label="PR 보드">
+          <section className="list" aria-label="PR 보드" inert={!!tab}>
             {head}
             {error && <p className="error" role="alert">{error}</p>}
             {shown.length > 0 && <div className="board">
@@ -346,6 +344,7 @@ export function ReviewRequests() {
             </div>}
             {empty}
           </section>
+          {tab && <CardDialog close={() => setCard(noTabs)}>{page(tab)}</CardDialog>}
         </ResizablePanel> : <>
         <ResizablePanel id="list" panelRef={listPanel} defaultSize={widths.list} minSize="260px" groupResizeBehavior="preserve-pixel-size">
           <section className="list" aria-label="PR 목록">
@@ -388,7 +387,6 @@ export function ReviewRequests() {
           <AgentChat agent={agent} attached={detached === attachedKey ? [] : attached.map(mention)} detach={() => setDetached(attachedKey)} openPull={show} restart={() => setConversation(conversation + 1)} />
         </ResizablePanel>
       </ResizablePanelGroup>
-      {board && tab && <CardDialog close={() => setCard(noTabs)}>{page(tab)}</CardDialog>}
       {approving.length > 0 && <ApproveDialog pulls={approving} approved={approved} close={() => setApproving([])} />}
       {settings && <SettingsDialog saved={() => void refresh()} close={() => setSettings(false)} />}
     </main>

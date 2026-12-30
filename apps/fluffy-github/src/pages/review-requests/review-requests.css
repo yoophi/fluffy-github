@@ -58,6 +58,7 @@ li[data-approved] .list-commented { left: 0; }
 .list-note[data-group="later"] { border-color: var(--success); }
 .list-empty { padding: 32px 20px; color: var(--muted-foreground); text-align: center; }
 
+#board { position: relative; }
 .board { flex: 1; min-height: 0; display: flex; gap: 8px; padding: 8px; overflow-x: auto; }
 .board > section { flex: 1 0 250px; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; background: var(--sidebar); overflow: hidden; }
 .board > section > header { padding: 8px 10px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
@@ -65,8 +66,8 @@ li[data-approved] .list-commented { left: 0; }
 .board li { min-width: 0; border-block: 1px solid var(--border); border-right: 1px solid var(--border); border-radius: 4px; }
 /* The lane says it. */
 .board .list-meta .badge[data-status] { display: none; }
-.card-dialog { width: min(1080px, calc(100vw - 64px)); max-width: none; height: calc(100dvh - 64px); max-height: none; margin: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: inherit; font-size: 13px; outline: none; overflow: hidden; }
-.card-dialog::backdrop { background: rgb(0 0 0 / .35); }
+.card-dialog { position: relative; width: min(1080px, 100%); max-width: none; height: 100%; max-height: none; margin: 0 auto; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: inherit; font-size: 13px; outline: none; overflow: hidden; }
+.card-backdrop { position: absolute; inset: 0; z-index: 2; padding: 16px; background: rgb(0 0 0 / .35); }
 .card-dialog .document-head { padding-right: 52px; }
 .card-close { position: absolute; top: 10px; right: 12px; }
 
