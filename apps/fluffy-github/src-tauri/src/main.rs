@@ -5,8 +5,10 @@ mod github;
 mod mcp;
 mod store;
 
+use std::path::PathBuf;
 use store::{Row, Store};
 use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use workbench_desktop_client::AgentWindows;
 
@@ -84,6 +86,48 @@ fn open_document(
         .map_err(|error| error.to_string())
 }
 
+#[derive(serde::Serialize)]
+struct GhPath {
+    chosen: Option<PathBuf>,
+    found: Option<PathBuf>,
+}
+
+#[tauri::command]
+fn gh_path(store: State<Store>) -> GhPath {
+    GhPath {
+        chosen: store.gh(),
+        found: github::find_gh(),
+    }
+}
+
+/// Asks for the file. Nothing changes until `set_gh_path`.
+#[tauri::command(async)]
+fn pick_gh(window: tauri::WebviewWindow) -> Option<PathBuf> {
+    let found = github::find_gh();
+    let mut dialog = window.dialog().file().set_parent(&window);
+    if let Some(dir) = found.as_deref().and_then(|path| path.parent()) {
+        dialog = dialog.set_directory(dir);
+    }
+    let picked = dialog.blocking_pick_file()?.into_path().ok()?;
+    // The panel follows links, and Homebrew's lead to a folder that the next upgrade removes.
+    let same = |path: &PathBuf| path.canonicalize().ok() == picked.canonicalize().ok();
+    Some(found.filter(same).unwrap_or(picked))
+}
+
+/// An empty path goes back to the `gh` that is found.
+#[tauri::command(async)]
+fn set_gh_path(store: State<Store>, path: String) -> Result<(), String> {
+    let path = Some(path.trim())
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    if let Some(path) = &path {
+        github::check_gh(path)?;
+    }
+    store.save_gh(path.clone())?;
+    github::use_gh(path);
+    Ok(())
+}
+
 /// The app's own pages stay in the window; every other link opens in the browser.
 fn links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("links")
@@ -102,10 +146,13 @@ fn links<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(links())
         .setup(|app| {
-            app.manage(Store::open(app.path().app_data_dir()?)?);
+            let store = Store::open(app.path().app_data_dir()?)?;
+            github::use_gh(store.gh());
+            app.manage(store);
             app.manage(agent::windows(app.handle())?);
             if let Err(error) = mcp::start(app.handle()) {
                 eprintln!("Could not start fluffy-github MCP server: {error}");
@@ -125,6 +172,9 @@ fn main() {
             approve,
             read_document,
             open_document,
+            gh_path,
+            pick_gh,
+            set_gh_path,
             agent::agent_connection,
             mcp::mcp_url
         ])

@@ -54,6 +54,11 @@ pub struct Sidebar {
     checked: Vec<String>,
 }
 
+#[derive(Default, Deserialize, Serialize)]
+struct Settings {
+    gh: Option<PathBuf>,
+}
+
 type Groups = BTreeMap<String, Sorted>;
 /// Rows with whether each is checked.
 type Shown = Vec<(Row, bool)>;
@@ -206,6 +211,23 @@ impl Store {
             })
             .collect();
         self.dir.join("documents").join(format!("{name}.html"))
+    }
+
+    /// The `gh` the user chose, if any.
+    pub fn gh(&self) -> Option<PathBuf> {
+        let bytes = fs::read(self.dir.join("settings.json")).ok()?;
+        serde_json::from_slice::<Settings>(&bytes)
+            .unwrap_or_else(|error| {
+                eprintln!("Could not read settings.json: {error}");
+                Settings::default()
+            })
+            .gh
+    }
+
+    pub fn save_gh(&self, gh: Option<PathBuf>) -> Result<(), String> {
+        let json =
+            serde_json::to_vec_pretty(&Settings { gh }).map_err(|error| error.to_string())?;
+        write(&self.dir.join("settings.json"), &json)
     }
 
     fn groups(&self) -> Result<Groups, String> {
@@ -378,6 +400,17 @@ mod tests {
         store.replace(vec![]).unwrap();
         store.replace(vec![pull(URL)]).unwrap();
         assert!(store.rows().unwrap()[0].sorted.is_none());
+    }
+
+    #[test]
+    fn the_chosen_gh_survives_a_restart_until_it_is_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Store::open(dir.path().into()).unwrap();
+        assert_eq!(open().gh(), None);
+        open().save_gh(Some("/opt/my tools/gh".into())).unwrap();
+        assert_eq!(open().gh(), Some("/opt/my tools/gh".into()));
+        open().save_gh(None).unwrap();
+        assert_eq!(open().gh(), None);
     }
 
     #[test]
