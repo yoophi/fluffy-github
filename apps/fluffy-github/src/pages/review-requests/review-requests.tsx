@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Menu } from "@tauri-apps/api/menu";
 import { Button, Checkbox, DocumentBar, IconButton, Input, Select, Toolbar } from "@yoophi/app-kit-react";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@yoophi/app-kit-react/panels";
-import { ArrowLeft, ArrowRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns3, List, RefreshCw, Settings, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, ChevronsDownUp, ChevronsUpDown, Columns3, List, RefreshCw, Settings, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { ago, approvedByMe, canApprove, clock, filters, groupings, inGroup, inPeriod, matches, periods, sections, status, statuses, type Filter, type Grouping, type Period, type PullRequest, type Status } from "../../entities/pull-request";
 import { bodyImages } from "../../entities/pull-request/images";
@@ -63,6 +63,8 @@ export function ReviewRequests() {
   /** The one opened on the board. The tabs of the list wait until the user is back there. */
   const [card, setCard] = useState(noTabs);
   const setOpened = board ? setCard : setTabs;
+  /** The lane as it was when its card was opened: approving or a refresh may move cards to another one. */
+  const [lane, setLane] = useState<string[]>([]);
   /** What was last read about the opened pull requests, which need not be in the list. */
   const [reads, setReads] = useState<Record<string, Read>>({});
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
@@ -123,7 +125,8 @@ export function ReviewRequests() {
   const groups = grouping === "none" ? null : sections(shown, grouping);
   // One the filter leaves out has no lane; the checked ones are shown whatever it says.
   const lanes = statuses.map(item => ({ ...item, pulls: shown.filter(pull => status(pull) === item.id) })).filter(({ pulls }) => !wanted || pulls.length);
-  const inOrder = (pulls: PullRequest[]) => grouping === "none" ? pulls : sections(pulls, grouping).flatMap(({ pulls }) => pulls);
+  const inOrder = (pulls: PullRequest[], hidden?: ReadonlySet<string>) => grouping === "none" ? pulls
+    : sections(pulls, grouping).filter(({ name }) => !hidden?.has(name)).flatMap(({ pulls }) => pulls);
   const shownUrls = (board ? lanes.flatMap(({ pulls }) => inOrder(pulls)) : inOrder(shown)).map(pull => pull.url).join(" ");
   const checkedUrls = picked.map(pull => pull.url).join(" ");
   // For the agent's `read_sidebar`.
@@ -171,6 +174,12 @@ export function ReviewRequests() {
   function step(tab: Tab, by: 1 | -1) {
     setOpened(tabs => move(tabs, by));
     void load(tab.urls[tab.at + by]);
+  }
+
+  function openCard(pull: PullRequest) {
+    const pulls = lanes.find(({ pulls }) => pulls.includes(pull))?.pulls ?? [];
+    setLane(inOrder(pulls, closed).map(({ url }) => url));
+    show(pull.url);
   }
 
   function approved(pull: PullRequest) {
@@ -229,9 +238,14 @@ export function ReviewRequests() {
     const url = shownIn(tab);
     const pull = find(url);
     const read = reads[url];
+    const at = lane.indexOf(url);
     const nav = <div className="nav">
       <IconButton aria-label="뒤로" title="뒤로" disabled={tab.at < 1} onClick={() => step(tab, -1)}><ArrowLeft size={16} /></IconButton>
       <IconButton aria-label="앞으로" title="앞으로" disabled={tab.at >= tab.urls.length - 1} onClick={() => step(tab, 1)}><ArrowRight size={16} /></IconButton>
+      {board && <>
+        <IconButton aria-label="위 PR" title="위 PR" disabled={at < 1} onClick={() => followLink(lane[at - 1], false)}><ArrowUp size={16} /></IconButton>
+        <IconButton aria-label="아래 PR" title="아래 PR" disabled={at < 0 || at === lane.length - 1} onClick={() => followLink(lane[at + 1], false)}><ArrowDown size={16} /></IconButton>
+      </>}
     </div>;
     if (pull) return <PullView pull={pull} details={read?.details} loading={!!read?.loading} error={read?.error ?? ""} refresh={() => void load(url)} approve={() => setApproving([pull])}
       view={tab.view} setView={view => setOpened(tabs => setView(tabs, view))} nav={nav} openPull={followLink}
@@ -245,7 +259,7 @@ export function ReviewRequests() {
   const row = (pull: PullRequest) => (
     <li key={pull.url} data-status={status(pull)} data-open={pull.url === opened || undefined} data-approved={approvedByMe(pull) || undefined}>
       <Checkbox aria-label={`${pull.title} 선택`} checked={checked.has(pull.url)} onChange={() => setChecked(toggled(checked, pull.url))} />
-      <button type="button" aria-current={pull.url === opened || undefined} onClick={() => show(pull.url)}>
+      <button type="button" aria-current={pull.url === opened || undefined} onClick={() => board ? openCard(pull) : show(pull.url)}>
         {pull.viewerCommented && <span className="list-commented" role="img" aria-label="내 댓글 있음" title="내 댓글 있음" />}
         {pull.document && <span className="list-document" role="img" aria-label="문서 있음" title="문서 있음" />}
         <span className="list-times">
