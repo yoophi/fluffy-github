@@ -45,6 +45,11 @@ export function status(pull: PullRequest): Status {
 }
 
 export const approvedByMe = (pull: PullRequest) => pull.viewerLatestReview?.state === "APPROVED";
+/** Who approves it now, by each one's last decision: a later comment leaves an approval standing. `reviews` are in GitHub's order, oldest first. */
+export function approvers(reviews: { author: string; state: string }[]) {
+  const decided = new Map(reviews.filter(({ state }) => ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state)).map(({ author, state }) => [author, state]));
+  return [...decided].filter(([, state]) => state === "APPROVED").map(([author]) => author);
+}
 export const canApprove = (pull: PullRequest) => pull.state === "OPEN" && !approvedByMe(pull);
 
 export type Filter = "all" | "unsorted" | Group;

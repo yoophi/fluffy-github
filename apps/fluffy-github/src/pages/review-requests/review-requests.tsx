@@ -205,6 +205,8 @@ export function ReviewRequests() {
   function approved(pull: PullRequest) {
     setPulls(pulls => pulls.map(item => item.url === pull.url ? { ...item, ...pull } : item));
     setReads(reads => reads[pull.url] ? { ...reads, [pull.url]: { ...reads[pull.url], pull } } : reads);
+    // For the list of those who approved.
+    if (reads[pull.url]) void load(pull.url);
     setChecked(checked => new Set([...checked].filter(url => url !== pull.url)));
   }
 

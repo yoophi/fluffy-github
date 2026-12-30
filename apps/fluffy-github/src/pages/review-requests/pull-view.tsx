@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@yoophi/app-kit-react";
 import { Check, ExternalLink, FileText, RefreshCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { ago, approvedByMe, isStale, type PullRequest } from "../../entities/pull-request";
+import { ago, approvedByMe, approvers, isStale, type PullRequest } from "../../entities/pull-request";
 import type { FileDiff } from "../../entities/pull-request/diff";
 import { drawCharts } from "./draw-charts";
 import { LabelEditor } from "./labels";
@@ -20,6 +20,7 @@ export function PullView({ pull, details, loading, error: failure, refresh, appr
   const [error, setError] = useState("");
   const [diff, setDiff] = useState<{ of: string; files?: FileDiff[]; error?: string }>();
   const { url, document: written } = pull;
+  const approving = approvers(details?.reviews ?? []);
   const commit = `${url}@${pull.headRefOid}`;
   const changes = diff?.of === commit ? diff : undefined;
 
@@ -45,6 +46,7 @@ export function PullView({ pull, details, loading, error: failure, refresh, appr
         <div>
           <p>{pull.repository.nameWithOwner} #{pull.number} · {pull.author.login} · {ago(pull.updatedAt)} <StatusBadge pull={pull} /></p>
           <h2>{pull.title}</h2>
+          {approving.length > 0 && <p className="approvers"><Check size={13} aria-hidden="true" />승인 {approving.length}명: {approving.join(", ")}</p>}
           {setLabel && <LabelEditor pull={pull} names={labels} setLabel={setLabel} />}
         </div>
         <Button variant="outline" size="sm" disabled={loading} onClick={refresh}><RefreshCw className={loading ? "spin" : undefined} />{loading ? "읽는 중…" : "상세 갱신"}</Button>
