@@ -36,6 +36,7 @@ li[data-approved] .list-commented { left: 0; }
 [data-status="changes"] { --tone: #cf222e; --edge: #ff818266; }
 [data-status="merged"] { --tone: #8250df; }
 [data-status="closed"] { --tone: #cf222e; }
+.list li[data-status="waiting"][data-approved] { --tone: #1a7f37; } /* Others still have to approve, but not me. */
 .list li { background: color-mix(in srgb, var(--tone) 12%, var(--background)); }
 .list li:hover { background: color-mix(in srgb, var(--tone) 19%, var(--background)); }
 .list li[data-open] { background: color-mix(in srgb, var(--tone) 27%, var(--background)); box-shadow: inset 0 0 0 1.5px var(--tone); }
