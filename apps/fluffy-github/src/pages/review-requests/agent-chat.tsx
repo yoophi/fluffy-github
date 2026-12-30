@@ -2,15 +2,17 @@ import { IconButton, Select } from "@yoophi/app-kit-react";
 import { agentState, separateDirectives, type Agent, type Mention } from "@yoophi/workbench-agent-chat";
 import { AgentThread, sendOnEnter, useAutosize, type MentionProps } from "@yoophi/workbench-agent-chat/ui";
 import { ArrowUp, GitPullRequest, SquarePen, Wrench, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { notePattern } from "../../features/agent-chat";
 import { Markdown } from "./markdown";
+import { recall, remember } from "./prompts";
 
 function PullMention({ mention }: MentionProps) {
   return <span className="agent-mention"><GitPullRequest size={12} aria-hidden="true" /><span>{mention.title}</span></span>;
 }
 
 const toolsKey = "fluffy-github.tools";
+const promptsKey = "fluffy-github.prompts";
 
 /** `attached` are the pull requests the next message is about. */
 export function AgentChat({ agent, attached, detach, restart, openPull }: {
@@ -18,6 +20,9 @@ export function AgentChat({ agent, attached, detach, restart, openPull }: {
 }) {
   const [draft, setDraft] = useState("");
   const [showTools, setShowTools] = useState(() => localStorage.getItem(toolsKey) === "on");
+  const [prompts, setPrompts] = useState<string[]>(() => JSON.parse(localStorage.getItem(promptsKey) ?? "[]"));
+  /** The prompt shown in the input, and the draft that waits meanwhile. */
+  const recalled = useRef({ at: prompts.length, draft: "" });
   const input = useRef<HTMLTextAreaElement>(null);
   const { session } = agent;
   useAutosize(input, draft);
@@ -26,7 +31,23 @@ export function AgentChat({ agent, attached, detach, restart, openPull }: {
     const text = draft.trim();
     if (!text) return;
     setDraft("");
+    const sent = remember(prompts, text);
+    setPrompts(sent);
+    localStorage.setItem(promptsKey, JSON.stringify(sent));
+    recalled.current.at = sent.length;
     if (!(await agent.submit(text, attached))) setDraft(current => current || text);
+  }
+
+  function recallOnArrow(event: KeyboardEvent<HTMLTextAreaElement>) {
+    const by = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    if (!by || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+    const { at } = recalled.current;
+    const next = recall(prompts, at, by, event.currentTarget);
+    if (next === undefined) return;
+    event.preventDefault();
+    if (at === prompts.length) recalled.current.draft = draft;
+    recalled.current.at = next;
+    setDraft(prompts[next] ?? recalled.current.draft);
   }
 
   return (
@@ -66,8 +87,8 @@ export function AgentChat({ agent, attached, detach, restart, openPull }: {
         <div>
           <textarea ref={input} rows={1} value={draft} aria-label="에이전트에게 보낼 메시지" disabled={!agent.agent}
             placeholder={agent.agent ? "PR에 대해 물어보세요" : agent.loading ? "에이전트 연결 중…" : "에이전트를 쓸 수 없습니다"}
-            onChange={event => setDraft(event.target.value)}
-            onKeyDown={sendOnEnter(() => void send())} />
+            onChange={event => { setDraft(event.target.value); recalled.current.at = prompts.length; }}
+            onKeyDown={event => { recallOnArrow(event); sendOnEnter(() => void send())(event); }} />
           <button type="submit" className="chat-send" aria-label="보내기" disabled={!agent.agent || !draft.trim()}><ArrowUp size={16} /></button>
         </div>
       </form>
