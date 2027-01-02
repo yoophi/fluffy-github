@@ -153,6 +153,7 @@ function PullPage({ url, pull, job, write, back, failure }: { url: string; pull?
     {html && pull && isStale(pull) && <p className="document-stale">문서를 만든 뒤 PR이 바뀌었습니다.</p>}
     {/* No script runs in it; its links open outside. */}
     {html ? <iframe title="문서" sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={html} />
+      : pull?.document ? !error && <p className="document-empty" role="status">문서를 불러오는 중…</p>
       : <div className="document-empty">
         <FileText size={28} aria-hidden="true" />
         <p>{pull ? "아직 문서가 없습니다. 에이전트가 PR을 읽고 한 장으로 정리합니다." : "목록에 없는 PR입니다."}</p>
