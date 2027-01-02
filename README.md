@@ -38,6 +38,8 @@ pnpm release:mac  # target/release/bundle/macos/fluffy-github.app
 
 개발 서버 포트는 1430입니다. Agentic Workbench 서버가 정해진 포트의 창만 받아서 box.md, agent-work-summary와 같은 포트를 쓰므로 함께 띄울 수 없습니다.
 
+개발 실행에는 [react-grab](https://github.com/aidenybai/react-grab)이 켜져 있습니다. ⌘C를 누른 채 화면 요소를 클릭하면 그 요소와 컴포넌트, 소스 파일이 복사되어 코딩 에이전트에 붙여 넣을 수 있습니다. 릴리스 앱에는 들어가지 않습니다. 설치해서 쓰는 앱에도 넣으려면 `pnpm release:mac:react-grab`으로 빌드합니다. 화면이 개발용 빌드라 앱이 더 크고 느립니다.
+
 `tauri dev --runner cargo-gc`는 Rust 코드가 바뀌어 다시 시작할 때 이전 앱을 끄지 않습니다. 창이 여러 개 보이면 오래된 것을 직접 닫으세요.
 
 ## 버전 정책과 macOS 릴리스 설치

@@ -6,6 +6,7 @@
     "dev": "pnpm --filter @yoophi/fluffy-github tauri:dev",
     "build": "pnpm --filter @yoophi/fluffy-github build",
     "release:mac": "pnpm --filter @yoophi/fluffy-github exec tauri build --runner cargo-gc --bundles app",
+    "release:mac:react-grab": "pnpm release:mac --config src-tauri/tauri.react-grab.conf.json",
     "check-types": "pnpm --filter @yoophi/fluffy-github check-types",
     "test": "pnpm --filter @yoophi/fluffy-github test && cargo gc test --locked -p fluffy-github"
   }

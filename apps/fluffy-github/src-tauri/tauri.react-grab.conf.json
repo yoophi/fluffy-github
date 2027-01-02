@@ -1,0 +1,10 @@
+{
+  "build": {
+    "beforeBuildCommand": "tsc --noEmit && NODE_ENV=development vite build --mode development --sourcemap inline"
+  },
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://private-user-images.githubusercontent.com https://camo.githubusercontent.com; connect-src 'self' data: ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:*"
+    }
+  }
+}
