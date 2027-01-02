@@ -1,0 +1,9 @@
+{
+  "name": "리뷰 요청",
+  "short_name": "리뷰 요청",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#e9e7df",
+  "theme_color": "#e9e7df",
+  "icons": [{ "src": "/phone-icon.png", "sizes": "512x512", "type": "image/png" }]
+}

@@ -305,6 +305,7 @@ impl Tools {
         {
             Ok(()) => {
                 self.changed();
+                crate::remote::tell_document(&self.app, &args.url);
                 text("문서를 저장했습니다. 앱에서 보입니다.")
             }
             Err(error) => failure(error),
