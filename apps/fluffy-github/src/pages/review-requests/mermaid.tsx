@@ -4,7 +4,11 @@ import { useEffect, useId, useState } from "react";
 let library: Promise<typeof import("mermaid")["default"]> | undefined;
 const load = () => library ??= import("mermaid").then(({ default: mermaid }) => {
   // The text comes from other people: "strict" encodes HTML and drops click handlers.
-  mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, theme: "neutral" });
+  mermaid.initialize({
+    startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, theme: "neutral",
+    // The app's own size. Some diagrams read the first, the others the second; both are 16px otherwise.
+    fontSize: 13, themeVariables: { fontSize: "13px" },
+  });
   return mermaid;
 });
 

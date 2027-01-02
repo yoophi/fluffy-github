@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Button } from "@yoophi/app-kit-react";
+import { Button, IconButton } from "@yoophi/app-kit-react";
 import { Check, ExternalLink, FileText, RefreshCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { ago, approvedByMe, approvers, isStale, type PullRequest } from "../../entities/pull-request";
@@ -42,23 +42,32 @@ export function PullView({ pull, details, loading, error: failure, refresh, appr
   return (
     <section className="document" aria-label="PR">
       <header className="document-head">
-        {nav}
-        <div>
-          <p>{pull.repository.nameWithOwner} #{pull.number} · {pull.author.login} · {ago(pull.updatedAt)} <StatusBadge pull={pull} /></p>
-          <h2>{pull.title}</h2>
+        <div className="head-line">
+          {nav}
+          <p>{pull.repository.nameWithOwner} #{pull.number} · {pull.author.login} · {ago(pull.updatedAt)}</p>
+          <div className="head-actions">
+            <IconButton aria-label={loading ? "상세를 읽는 중" : "상세 갱신"} title="상세 갱신" disabled={loading} onClick={refresh}><RefreshCw size={16} className={loading ? "spin" : undefined} /></IconButton>
+            <a className="ak-icon-button" href={url} aria-label="GitHub에서 열기" title="GitHub에서 열기"><ExternalLink size={16} /></a>
+            {pull.state === "OPEN" && <Button size="sm" disabled={loading || approvedByMe(pull)} onClick={approve}><Check />{approvedByMe(pull) ? "승인함" : "승인"}</Button>}
+          </div>
+        </div>
+        <h2>{pull.title}</h2>
+        <div className="head-facts">
+          <StatusBadge pull={pull} />
           {approving.length > 0 && <p className="approvers"><Check size={13} aria-hidden="true" />승인 {approving.length}명: {approving.join(", ")}</p>}
           {setLabel && <LabelEditor pull={pull} names={labels} setLabel={setLabel} />}
         </div>
-        <Button variant="outline" size="sm" disabled={loading} onClick={refresh}><RefreshCw className={loading ? "spin" : undefined} />{loading ? "읽는 중…" : "상세 갱신"}</Button>
-        {pull.state === "OPEN" && <Button size="sm" disabled={loading || approvedByMe(pull)} onClick={approve}><Check />{approvedByMe(pull) ? "승인함" : "승인"}</Button>}
-        <Button asChild variant="outline" size="sm"><a href={url}><ExternalLink />GitHub</a></Button>
-        {view === "document" && written && <Button variant="outline" size="sm" disabled={!html} title="브라우저의 인쇄 메뉴에서 PDF로 저장할 수 있습니다"
-          onClick={() => void invoke("open_document", { url, html }).catch(reason => setError(String(reason)))}>브라우저로 열기·PDF</Button>}
-        {view === "document" && written && <Button variant="outline" size="sm" disabled={!write} onClick={write}>다시 만들기</Button>}
-        <div className="tabs" role="group" aria-label="보기">
-          <button type="button" aria-pressed={view === "details"} onClick={() => setView("details")}>상세</button>
-          <button type="button" aria-pressed={view === "diff"} onClick={() => setView("diff")}>변경{details && ` ${details.changedFiles}`}</button>
-          <button type="button" aria-pressed={view === "document"} onClick={() => setView("document")}>문서{written && <FileText size={13} role="img" aria-label="있음" />}</button>
+        <div className="head-line">
+          <div className="tabs" role="group" aria-label="보기">
+            <button type="button" aria-pressed={view === "details"} onClick={() => setView("details")}>상세</button>
+            <button type="button" aria-pressed={view === "diff"} onClick={() => setView("diff")}>변경{details && ` ${details.changedFiles}`}</button>
+            <button type="button" aria-pressed={view === "document"} onClick={() => setView("document")}>문서{written && <FileText size={13} role="img" aria-label="있음" />}</button>
+          </div>
+          {view === "document" && written && <div className="head-actions">
+            <Button variant="outline" size="sm" disabled={!html} title="브라우저의 인쇄 메뉴에서 PDF로 저장할 수 있습니다"
+              onClick={() => void invoke("open_document", { url, html }).catch(reason => setError(String(reason)))}>브라우저로 열기·PDF</Button>
+            <Button variant="outline" size="sm" disabled={!write} onClick={write}>다시 만들기</Button>
+          </div>}
         </div>
       </header>
       {view === "details" ? <>
