@@ -3,6 +3,7 @@
 mod agent;
 mod github;
 mod mcp;
+mod remote;
 mod store;
 
 use std::path::PathBuf;
@@ -14,8 +15,9 @@ use workbench_desktop_client::AgentWindows;
 
 /// Reads the list from GitHub again. Finished pull requests are included back to `since`.
 #[tauri::command(async)]
-fn refresh(store: State<Store>, since: String) -> Result<Vec<Row>, String> {
-    store.replace(github::review_requests(&since)?)?;
+fn refresh(app: AppHandle, store: State<Store>, since: String) -> Result<Vec<Row>, String> {
+    let came = store.replace(github::review_requests(&since)?)?;
+    remote::tell_requests(&app, &came);
     store.rows()
 }
 
@@ -164,7 +166,12 @@ fn main() {
                 eprintln!("Could not write the agents' skills: {error}");
             }
             github::use_gh(store.gh());
+            let remote = store.remote();
             app.manage(store);
+            app.manage(std::sync::Arc::new(remote::Remote::default()));
+            if let Err(error) = remote::apply(app.handle(), remote) {
+                eprintln!("Could not open the list to the phone: {error}");
+            }
             app.manage(agent::windows(app.handle())?);
             if let Err(error) = mcp::start(app.handle()) {
                 eprintln!("Could not start fluffy-github MCP server: {error}");
@@ -189,7 +196,12 @@ fn main() {
             pick_gh,
             set_gh_path,
             agent::agent_connection,
-            mcp::mcp_url
+            mcp::mcp_url,
+            remote::remote_settings,
+            remote::set_remote,
+            remote::remove_device,
+            remote::take_remote_jobs,
+            remote::end_remote_jobs
         ])
         .build(tauri::generate_context!())
         .expect("failed to build fluffy-github")

@@ -30,6 +30,9 @@ const boardKey = "fluffy-github.board";
 
 const refreshEvery = 5 * 60_000;
 
+/** The agent looks idle for a moment between two messages. */
+const idleFor = 5_000;
+
 const widthKey = (panel: "list" | "chat") => `fluffy-github.${panel}-width`;
 const savedWidth = (panel: "list" | "chat", otherwise: number) => `${Number(localStorage.getItem(widthKey(panel))) || otherwise}px`;
 type PanelRef = Extract<ComponentProps<typeof ResizablePanel>["panelRef"], { current: unknown }>["current"];
@@ -79,6 +82,9 @@ export function ReviewRequests() {
   const [settings, setSettings] = useState(false);
   const [conversation, setConversation] = useState(0);
   const agent = useReviewAgent(conversation);
+  /** Counts what the phone asked for, to look at it again. */
+  const [asked, setAsked] = useState(0);
+  const handing = useRef(false);
 
   async function refresh() {
     setLoading(true);
@@ -102,6 +108,7 @@ export function ReviewRequests() {
       listen<PullRequest[]>("rows", event => setPulls(event.payload)),
       // The agent picked some. A filter must not hide what it picked.
       listen<string[]>("select", event => { setChecked(new Set(event.payload)); setOnlyChecked(true); }),
+      listen("remote-job", () => setAsked(asked => asked + 1)),
     ];
     return () => stops.forEach(stop => void stop.then(off => off()));
   }, []);
@@ -122,9 +129,10 @@ export function ReviewRequests() {
 
   // After each refresh, asks the agent about what came in. A busy agent is asked after the next one.
   const ready = !!agent.agent;
+  const idle = ready && !agent.queue.length && !["creating", "busy", "closing"].includes(agent.session?.status ?? "")
+    && !["reconnecting", "disconnected"].includes(agent.connection ?? "");
   useEffect(() => {
-    if (loading || !ready || agent.queue.length || ["creating", "busy", "closing"].includes(agent.session?.status ?? "")
-      || ["reconnecting", "disconnected"].includes(agent.connection ?? "")) return;
+    if (loading || !idle) return;
     void (async () => {
       for (const task of tasks) {
         const automatic = loadAutomatic();
@@ -136,6 +144,25 @@ export function ReviewRequests() {
       }
     })();
   }, [loading, ready]);
+
+  // Hands the agent the documents the phone asked for. Those of the last time are over by then, written or not.
+  useEffect(() => {
+    if (loading || !idle) return;
+    const timer = setTimeout(async () => {
+      if (handing.current) return;
+      handing.current = true;
+      try {
+        await invoke("end_remote_jobs", { asked: true });
+        const about = await invoke<PullRequest[]>("take_remote_jobs");
+        if (about.length && !(await agent.submit("(핸드폰에서 요청) 이 PR을 읽고 문서로 만들어 줘.", about.map(mention)))) await invoke("end_remote_jobs", { asked: false });
+      } catch (reason) {
+        setError(String(reason));
+      } finally {
+        handing.current = false;
+      }
+    }, idleFor);
+    return () => clearTimeout(timer);
+  }, [loading, idle, asked]);
 
   const searched = pulls.filter(pull => matches(pull, query) && inPeriod(pull, period, from, to));
   const found = searched.filter(pull => !wanted || status(pull) === wanted);

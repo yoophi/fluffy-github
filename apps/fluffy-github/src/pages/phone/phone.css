@@ -1,0 +1,14 @@
+.phone { display: flex; flex-direction: column; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); font-size: 15px; }
+.phone-head { display: flex; align-items: center; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.phone-head > :is(h1, p) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-head h1 { font-size: 17px; font-weight: 650; }
+.phone-head h1 span { color: var(--muted-foreground); font-weight: 500; }
+.phone-head .ak-icon-button { min-width: 44px; min-height: 44px; }
+.phone .list { flex: 1; min-height: 0; }
+.phone .list-rows { padding-bottom: env(safe-area-inset-bottom); }
+.phone-notices { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); background: var(--card); font-size: 14px; word-break: keep-all; }
+.phone-notices label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.phone-pull { padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--card); }
+.phone-pull h1 { font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
+.phone-pull .list-meta button { margin-left: auto; }
+.phone iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #fdfcf8; }

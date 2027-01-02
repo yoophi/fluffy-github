@@ -55,7 +55,8 @@ pub struct Row {
 /// (`tauri dev` leaves the old one running when it restarts) would otherwise write its old state over them.
 pub struct Store {
     dir: PathBuf,
-    pulls: Mutex<Vec<PullRequest>>,
+    /// None until the list was read once.
+    pulls: Mutex<Option<Vec<PullRequest>>>,
     sidebar: Mutex<Sidebar>,
     /// The commit of each pull request when the agent last read it.
     read: Mutex<BTreeMap<String, String>>,
@@ -71,6 +72,8 @@ pub struct Sidebar {
 #[derive(Default, Deserialize, Serialize)]
 struct Settings {
     gh: Option<PathBuf>,
+    #[serde(default)]
+    remote: crate::remote::Config,
 }
 
 type Groups = BTreeMap<String, Sorted>;
@@ -95,6 +98,7 @@ impl Store {
         let mut labels: Labels = self.load("labels")?;
         Ok(pulls
             .iter()
+            .flatten()
             .map(|pull| Row {
                 pull: pull.clone(),
                 sorted: groups.remove(&pull.url),
@@ -130,23 +134,31 @@ impl Store {
     }
 
     /// Takes the list just read from GitHub. A pull request that left it and comes back later is a new
-    /// request, so its old group is forgotten; its document stays.
-    pub fn replace(&self, found: Vec<PullRequest>) -> Result<(), String> {
+    /// request, so its old group is forgotten; its document stays. Returns those that came in since the last time.
+    pub fn replace(&self, found: Vec<PullRequest>) -> Result<Vec<PullRequest>, String> {
         let mut pulls = self.pulls.lock().unwrap();
         let mut groups: Groups = self.load("groups")?;
         let before = groups.len();
         groups.retain(|url, _| found.iter().any(|pull| &pull.url == url));
-        *pulls = found;
-        if groups.len() == before {
-            return Ok(());
+        let came = pulls.as_ref().map_or_else(Vec::new, |old| {
+            let new = |pull: &&PullRequest| !old.iter().any(|old| old.url == pull.url);
+            found.iter().filter(new).cloned().collect()
+        });
+        *pulls = Some(found);
+        if groups.len() != before {
+            self.save("groups", &groups)?;
         }
-        self.save("groups", &groups)
+        Ok(came)
     }
 
     /// Puts newer data about one pull request in its place in the list, if it is there.
     pub fn update(&self, found: &PullRequest) {
         let mut pulls = self.pulls.lock().unwrap();
-        if let Some(pull) = pulls.iter_mut().find(|pull| pull.url == found.url) {
+        if let Some(pull) = pulls
+            .iter_mut()
+            .flatten()
+            .find(|pull| pull.url == found.url)
+        {
             *pull = found.clone();
         }
     }
@@ -157,7 +169,7 @@ impl Store {
         let mut groups: Groups = self.load("groups")?;
         let mut unknown = Vec::new();
         for (url, sorted) in items {
-            if pulls.iter().any(|pull| pull.url == url) {
+            if pulls.iter().flatten().any(|pull| pull.url == url) {
                 groups.insert(url, sorted);
             } else {
                 unknown.push(url);
@@ -183,7 +195,7 @@ impl Store {
             if name.is_empty() || name.chars().count() > 40 {
                 return Err("라벨 이름은 1~40자로 쓰세요.".into());
             }
-            let Some(pull) = pulls.iter().find(|pull| pull.url == url) else {
+            let Some(pull) = pulls.iter().flatten().find(|pull| pull.url == url) else {
                 unknown.push(url);
                 continue;
             };
@@ -202,13 +214,14 @@ impl Store {
 
     pub fn contains(&self, url: &str) -> bool {
         let pulls = self.pulls.lock().unwrap();
-        pulls.iter().any(|pull| pull.url == url)
+        pulls.iter().flatten().any(|pull| pull.url == url)
     }
 
     pub fn write_document(&self, url: &str, body: &str) -> Result<(), String> {
         let pulls = self.pulls.lock().unwrap();
         let pull = pulls
             .iter()
+            .flatten()
             .find(|pull| pull.url == url)
             .ok_or("리뷰 요청 목록에 없는 PR입니다.")?;
         // The commit it describes. Not the list's, which may be newer: the list refreshes while the agent writes.
@@ -286,6 +299,10 @@ impl Store {
         Ok(path)
     }
 
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
     pub fn document_path(&self, url: &str) -> PathBuf {
         let name: String = url
             .trim_start_matches("https://")
@@ -303,22 +320,31 @@ impl Store {
 
     /// The `gh` the user chose, if any.
     pub fn gh(&self) -> Option<PathBuf> {
-        let bytes = fs::read(self.dir.join("settings.json")).ok()?;
-        serde_json::from_slice::<Settings>(&bytes)
-            .unwrap_or_else(|error| {
-                eprintln!("Could not read settings.json: {error}");
-                Settings::default()
-            })
-            .gh
+        self.settings().gh
+    }
+
+    pub fn remote(&self) -> crate::remote::Config {
+        self.settings().remote
+    }
+
+    fn settings(&self) -> Settings {
+        self.load("settings").unwrap_or_else(|error| {
+            eprintln!("Could not read the settings: {error}");
+            Settings::default()
+        })
     }
 
     pub fn save_gh(&self, gh: Option<PathBuf>) -> Result<(), String> {
-        let json =
-            serde_json::to_vec_pretty(&Settings { gh }).map_err(|error| error.to_string())?;
-        write(&self.dir.join("settings.json"), &json)
+        let settings = self.load("settings")?;
+        self.save("settings", &Settings { gh, ..settings })
     }
 
-    fn load<T: Default + DeserializeOwned>(&self, name: &str) -> Result<T, String> {
+    pub fn save_remote(&self, remote: crate::remote::Config) -> Result<(), String> {
+        let settings = self.load("settings")?;
+        self.save("settings", &Settings { remote, ..settings })
+    }
+
+    pub fn load<T: Default + DeserializeOwned>(&self, name: &str) -> Result<T, String> {
         let path = self.dir.join(format!("{name}.json"));
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
@@ -334,7 +360,7 @@ impl Store {
         })
     }
 
-    fn save(&self, name: &str, value: &impl Serialize) -> Result<(), String> {
+    pub fn save(&self, name: &str, value: &impl Serialize) -> Result<(), String> {
         let json = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
         write(&self.dir.join(format!("{name}.json")), &json)
     }
@@ -503,6 +529,34 @@ mod tests {
         assert_eq!(open().gh(), Some("/opt/my tools/gh".into()));
         open().save_gh(None).unwrap();
         assert_eq!(open().gh(), None);
+    }
+
+    #[test]
+    fn only_what_comes_in_after_the_first_reading_is_new() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        assert!(store.replace(vec![]).unwrap().is_empty());
+        assert_eq!(store.replace(vec![pull("a")]).unwrap().len(), 1);
+        let came = store.replace(vec![pull("b"), pull("a")]).unwrap();
+        assert_eq!((came.len(), came[0].url.as_str()), (1, "b"));
+
+        let store = Store::open(dir.path().into()).unwrap();
+        assert!(store.replace(vec![pull("a")]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn saving_one_setting_keeps_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap();
+        let remote = crate::remote::Config {
+            host: "pr.example.com".into(),
+            ..Default::default()
+        };
+        store.save_remote(remote).unwrap();
+        store.save_gh(Some("/bin/gh".into())).unwrap();
+        store.save_remote(store.remote()).unwrap();
+        assert_eq!(store.remote().host, "pr.example.com");
+        assert_eq!(store.gh(), Some("/bin/gh".into()));
     }
 
     #[test]
