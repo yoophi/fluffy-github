@@ -58,6 +58,11 @@ PR 목록과 문서가 Cloudflare 서버를 지나갑니다. 회사 정책에 �
    ```sh
    cloudflared tunnel route dns fluffy-github pr.example.com
    cloudflared service install
+   # 만들어진 항목에 `tunnel run`이 빠져 있어 터널이 바로 꺼지므로 넣고 다시 띄웁니다.
+   P=~/Library/LaunchAgents/com.cloudflare.cloudflared.plist
+   /usr/libexec/PlistBuddy -c "Add :ProgramArguments: string tunnel" -c "Add :ProgramArguments: string run" $P
+   launchctl bootout gui/$(id -u)/com.cloudflare.cloudflared; launchctl bootstrap gui/$(id -u) $P
+   cloudflared tunnel info fluffy-github   # 접속이 보이면 된 것입니다.
    ```
 6. 핸드폰 브라우저로 주소를 열어 로그인하고, 공유 메뉴에서 **홈 화면에 추가**합니다. 홈 화면 아이콘으로 연 뒤 종 모양 단추에서 알림을 켭니다. 아이폰은 iOS 16.4 이상이고 홈 화면에서 연 앱만 알림을 받습니다.
 
