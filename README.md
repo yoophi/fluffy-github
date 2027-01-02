@@ -32,7 +32,7 @@
 
 PR 목록과 문서가 Cloudflare 서버를 지나갑니다. 회사 정책에 맞는지 먼저 확인하세요. Cloudflare에 올린 도메인이 하나 필요합니다.
 
-1. **Access를 먼저 만듭니다.** [Zero Trust](https://one.dash.cloudflare.com)에서 self-hosted 애플리케이션을 만들고 공개 주소(예: `pr.example.com`)를 넣습니다. 정책은 Allow, 조건은 본인 이메일 하나로 합니다. 쿠키 설정에서 HttpOnly를 켜고 SameSite를 Lax로 둡니다. 만든 뒤 나오는 **AUD 태그**와 팀 이름(`<팀>.cloudflareaccess.com`)을 적어 둡니다.
+1. **Access를 먼저 만듭니다.** [Zero Trust](https://one.dash.cloudflare.com)에서 self-hosted 애플리케이션을 만들고 공개 주소(예: `pr.example.com`)를 넣습니다. 정책은 Allow, 조건은 본인 이메일 하나로 합니다. 로그인 방법은 **Integrations → Identity providers**에서 One-time PIN을 더하면 됩니다. Cloudflare가 인증번호 메일을 직접 보내므로 메일 서버는 필요 없고, 정책에 맞는 이메일에만 보냅니다. 쿠키 설정에서 HttpOnly를 켜고 SameSite를 Lax로 둡니다. 만든 뒤 나오는 **AUD 태그**와 팀 이름(`<팀>.cloudflareaccess.com`)을 적어 둡니다.
 2. 터널을 만듭니다.
    ```sh
    cloudflared tunnel login
@@ -65,6 +65,12 @@ PR 목록과 문서가 Cloudflare 서버를 지나갑니다. 회사 정책에 �
    cloudflared tunnel info fluffy-github   # 접속이 보이면 된 것입니다.
    ```
 6. 핸드폰 브라우저로 주소를 열어 로그인하고, 공유 메뉴에서 **홈 화면에 추가**합니다. 홈 화면 아이콘으로 연 뒤 종 모양 단추에서 알림을 켭니다. 아이폰은 iOS 16.4 이상이고 홈 화면에서 연 앱만 알림을 받습니다.
+
+### 핸드폰에서 에이전트와 대화하기
+
+설정의 **에이전트와 대화하기**를 켜면 Mac 창의 대화가 핸드폰에도 보이고, 핸드폰에서 코드와 PR에 대해 물어볼 수 있습니다. PR 화면의 **물어보기**는 그 PR을 붙여 보냅니다. 에이전트가 다른 일을 하고 있으면 끝난 뒤에 보냅니다.
+
+핸드폰에서 온 말은 읽기 전용이고 `gh`와 `git`의 로그인이 빠진 에이전트 세션이 답합니다. 승인, 댓글, 머지, 푸시는 여기서 되지 않으니 GitHub 앱에서 합니다. Mac에서 말을 걸면 같은 대화를 평소 권한으로 이어 갑니다. 에이전트가 허락을 구하면 핸드폰에는 제목만 보이고, 단추는 Mac에 있습니다.
 
 핸드폰을 잃어버리면 Zero Trust의 사용자 화면에서 본인 세션을 Revoke하고, 앱 설정에서 그 기기의 알림을 지웁니다. 들어온 요청은 앱 데이터 폴더의 `remote.log`에 남습니다.
 
@@ -104,8 +110,8 @@ open /Applications/fluffy-github.app
 |---|---|
 | `src-tauri/src/github.rs` | `gh` 실행. 앱이 GitHub를 읽고 쓰는 곳은 여기뿐이고, 쓰는 기능은 승인 하나입니다 |
 | `src-tauri/src/store.rs` | 분류, 문서, 설정 저장 (`~/Library/Application Support/com.yoophi.fluffy-github`) |
-| `src-tauri/src/mcp.rs` | 에이전트가 쓰는 도구 8개: 목록, 화면에 보이는 목록과 체크, PR 읽기, 분류, 라벨, 선택, 문서 읽기, 문서 저장 |
-| `src-tauri/src/remote.rs` | 핸드폰용 서버: Access 토큰 검증, 목록과 문서, 문서 요청, 알림 |
+| `src-tauri/src/mcp.rs` | 에이전트가 쓰는 도구 10개: 목록, 화면에 보이는 목록과 체크, PR 읽기, 저장소의 코드 읽기와 찾기, 분류, 라벨, 선택, 문서 읽기, 문서 저장 |
+| `src-tauri/src/remote.rs` | 핸드폰용 서버: Access 토큰 검증, 목록과 문서, 문서 요청, 대화, 알림 |
 | `src-tauri/src/agent.rs` | Agentic Workbench 서버 연결 |
 | `src/pages/review-requests` | 목록, 문서, 채팅 화면 |
 | `src/pages/phone` | 핸드폰 화면 |
@@ -116,5 +122,6 @@ open /Applications/fluffy-github.app
 - 실행 직전의 확인 단추는 에이전트 설정에 달려 있습니다. Codex 설정에 `approvals_reviewer = "auto_review"`가 있으면 Codex가 스스로 승인해 단추가 뜨지 않으므로, 위 지시가 유일한 안전장치입니다.
 - 에이전트는 홈 폴더가 아닌 앱 데이터 폴더에서 돕니다. 홈의 `.claude/settings.local.json`에 허용된 명령이 적용되지 않게 하려는 것입니다.
 - PR 내용은 남이 쓴 글이라 문서에서 스크립트와 외부 이미지를 막습니다.
-- 핸드폰용 서버는 처음에 꺼져 있습니다. 켜도 Cloudflare Access가 서명한 토큰의 서명, 대상, 발급자, 기한, 이메일을 요청마다 직접 확인하고, 하나라도 다르면 403으로 답합니다. 승인 기능이 없고 에이전트에게 보낼 글도 받지 않습니다. 받는 것은 목록에 있는 PR 주소뿐이며 한 번에 5건까지입니다.
+- 핸드폰용 서버는 처음에 꺼져 있습니다. 켜도 Cloudflare Access가 서명한 토큰의 서명, 대상, 발급자, 기한, 이메일을 요청마다 직접 확인하고, 하나라도 다르면 403으로 답합니다. 승인 기능은 없습니다. 문서 요청은 목록에 있는 PR 주소만, 한 번에 5건까지 받습니다.
+- 에이전트에게 보낼 글은 대화를 따로 켰을 때만 받습니다(4,000자, 5건까지). 핸드폰에서 온 일을 하는 에이전트는 프로세스의 환경 변수로 `gh`와 `git`의 로그인을 막아, Codex나 Claude 설정이 `gh pr merge`를 묻지 않고 허용해도 실패합니다. 같은 Mac 사용자로 도는 프로세스라 에이전트가 일부러 환경 변수를 지우고 로그인을 되찾는 것까지는 막지 못합니다. 그러지 말라는 지시와 읽기 전용 권한이 그다음 안전장치입니다.
 - 잠금 화면에 보이는 알림에는 저장소 이름과 번호만 넣습니다.

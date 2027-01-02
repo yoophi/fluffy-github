@@ -201,7 +201,11 @@ fn main() {
             remote::set_remote,
             remote::remove_device,
             remote::take_remote_jobs,
-            remote::end_remote_jobs
+            remote::end_remote_jobs,
+            remote::next_remote_message,
+            remote::end_remote_message,
+            remote::show_chat,
+            remote::phone_environment
         ])
         .build(tauri::generate_context!())
         .expect("failed to build fluffy-github")

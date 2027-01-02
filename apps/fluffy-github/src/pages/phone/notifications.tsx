@@ -62,7 +62,7 @@ export function Notifications({ shown, changed }: { shown: Shown; changed: () =>
         <label><Checkbox checked={device.requests} disabled={busy} onChange={() => void setRequests(!device.requests)} />새 리뷰 요청도 알림</label>
         <Button variant="outline" size="sm" disabled={busy} onClick={() => void turnOff()}>알림 끄기</Button>
       </> : <>
-        <p>문서가 만들어지면 알려 드립니다.</p>
+        <p>문서나 에이전트의 답이 나오면 알려 드립니다.</p>
         <Button size="sm" disabled={busy} onClick={() => void turnOn()}>알림 켜기</Button>
       </>}
     {error && <p className="error" role="alert">{error}</p>}
