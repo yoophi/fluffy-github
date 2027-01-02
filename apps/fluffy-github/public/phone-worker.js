@@ -9,7 +9,7 @@ self.addEventListener("notificationclick", event => {
   const url = event.notification.data;
   event.waitUntil((async () => {
     const [open] = await self.clients.matchAll({ type: "window" });
-    if (!open) return self.clients.openWindow(`/?pull=${encodeURIComponent(url)}`);
+    if (!open) return self.clients.openWindow(url ? `/?pull=${encodeURIComponent(url)}` : "/?chat");
     open.postMessage(url);
     return open.focus();
   })());

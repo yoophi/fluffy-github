@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PullRequest } from "../../entities/pull-request";
 import { loadAutomatic, saveAutomatic, tasks, turnOn } from "./automatic";
 
-type Remote = { on: boolean; host: string; team: string; audience: string; email: string };
+type Remote = { on: boolean; host: string; team: string; audience: string; email: string; chat: boolean };
 type RemoteSettings = { config: Remote; devices: { endpoint: string; name: string }[]; port: number };
 
 const remoteFields = [
@@ -68,7 +68,8 @@ export function SettingsDialog({ pulls, saved, close }: { pulls?: PullRequest[];
             <label htmlFor={`remote-${id}`}>{label}</label>
             <Input id={`remote-${id}`} spellCheck={false} autoCorrect="off" autoCapitalize="off" placeholder={placeholder} value={remote.config[id]} onChange={event => change({ [id]: event.target.value })} />
           </div>)}
-          <p id="remote-help">127.0.0.1:{remote.port}에서 Cloudflare Access로 로그인한 이 이메일의 요청만 받습니다. 승인은 할 수 없습니다. Cloudflare에서 할 일은 README의 "핸드폰에서 보기"에 있습니다.</p>
+          {remote.config.on && <label><Checkbox checked={remote.config.chat} onChange={() => change({ chat: !remote.config.chat })} />에이전트와 대화하기</label>}
+          <p id="remote-help">127.0.0.1:{remote.port}에서 Cloudflare Access로 로그인한 이 이메일의 요청만 받습니다. 승인은 할 수 없습니다. 대화를 켜면 이 창의 대화가 핸드폰에도 보이고, 핸드폰에서 온 말은 GitHub 로그인이 없는 읽기 전용 에이전트가 답합니다. Cloudflare에서 할 일은 README의 "핸드폰에서 보기"에 있습니다.</p>
           {remote.devices.map(({ endpoint, name }) => <p key={endpoint} className="settings-device">알림 받는 기기: {name}
             <Button type="button" variant="outline" size="sm" onClick={() => void removeDevice(endpoint)}>지우기</Button></p>)}
         </fieldset>}

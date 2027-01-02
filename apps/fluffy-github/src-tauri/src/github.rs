@@ -177,6 +177,14 @@ pub fn approve(url: &str, head: &str) -> Result<PullRequest, String> {
     Ok(pull(url).unwrap_or(before))
 }
 
+/// A part of a GitHub address that cannot change what the address means.
+fn is_name(part: &str) -> bool {
+    !part.trim_matches('.').is_empty()
+        && part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+
 /// Where GitHub's REST API keeps a pull request.
 fn api_path(url: &str) -> Result<String, String> {
     let parts: Vec<_> = url
@@ -184,20 +192,77 @@ fn api_path(url: &str) -> Result<String, String> {
         .unwrap_or_default()
         .split('/')
         .collect();
-    let name = |part: &str| {
-        !part.trim_matches('.').is_empty()
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-    };
     match parts[..] {
         [owner, repository, "pull", number]
-            if name(owner) && name(repository) && number.parse::<u64>().is_ok() =>
+            if is_name(owner) && is_name(repository) && number.parse::<u64>().is_ok() =>
         {
             Ok(format!("repos/{owner}/{repository}/pulls/{number}"))
         }
         _ => Err(format!("PR 주소가 아닙니다: {url}")),
     }
+}
+
+/// `repository` is "owner/name".
+fn check_repository(repository: &str) -> Result<(), String> {
+    match repository.split('/').collect::<Vec<_>>()[..] {
+        [owner, name] if is_name(owner) && is_name(name) => Ok(()),
+        _ => Err(format!("owner/name 꼴의 저장소가 아닙니다: {repository}")),
+    }
+}
+
+/// Where GitHub's REST API keeps a file or a folder, at a branch or a commit.
+fn code_path(repository: &str, path: &str, at: Option<&str>) -> Result<String, String> {
+    check_repository(repository)?;
+    let mut url = tauri::Url::parse("https://api.github.com").map_err(|error| error.to_string())?;
+    url.path_segments_mut()
+        .map_err(|_| "주소를 만들지 못했습니다.")?
+        .extend(["repos"])
+        .extend(repository.split('/'))
+        .extend(["contents"])
+        .extend(path.split('/').filter(|part| !part.is_empty()));
+    if let Some(at) = at {
+        url.query_pairs_mut().append_pair("ref", at);
+    }
+    let address = url.as_str();
+    Ok(address["https://api.github.com/".len()..].to_owned())
+}
+
+/// The names in a folder, or a file's lines from `from` on, each with its number.
+pub fn code(repository: &str, path: &str, at: Option<&str>, from: usize) -> Result<String, String> {
+    let found = gh(&[
+        "api",
+        &code_path(repository, path, at)?,
+        "--jq",
+        r#"if type == "array" then .[] | "\(.type) \(.path)"
+          elif .encoding == "base64" then .content | gsub("\n"; "") | @base64d
+          else "(파일이 아니거나 1MB가 넘어 읽지 못했습니다.)" end"#,
+    ])?;
+    let lines: Vec<_> = found
+        .lines()
+        .enumerate()
+        .skip(from.saturating_sub(1))
+        .map(|(index, line)| format!("{} {line}", index + 1))
+        .collect();
+    Ok(cut(&lines.join("\n"), 36_000))
+}
+
+/// The files that contain a text, on the default branch, with the lines around it.
+pub fn search_code(repository: &str, text: &str) -> Result<String, String> {
+    check_repository(repository)?;
+    let found = gh(&[
+        "api",
+        "--method=GET",
+        "search/code",
+        "-H",
+        "Accept: application/vnd.github.text-match+json",
+        "-f",
+        &format!("q={text} repo:{repository}"),
+        "-f",
+        "per_page=30",
+        "--jq",
+        r###""\(.total_count) files", (.items[] | "## \(.path)", (.text_matches[]?.fragment))"###,
+    ])?;
+    Ok(cut(&found, 24_000))
 }
 
 // The raw JSON is mostly IDs and links. A running check has an empty conclusion.
@@ -240,8 +305,18 @@ pub fn images(url: &str) -> Result<String, String> {
     ])
 }
 
-/// The details and the diff as text for the agent. Agents cut long tool answers, so it is kept short.
-pub fn read(url: &str) -> Result<String, String> {
+/// The details and the diff as text for the agent, or one file's part of the diff. Agents cut long tool
+/// answers, so it is kept short.
+pub fn read(url: &str, file: Option<&str>) -> Result<String, String> {
+    if let Some(file) = file {
+        let found = files(url)?.into_iter().find(|found| found["path"] == file);
+        let found = found.ok_or("이 PR이 바꾸지 않는 파일입니다.")?;
+        let patch = found["patch"].as_str();
+        return Ok(cut(
+            patch.unwrap_or("(너무 크거나 글이 아니라 diff가 없음)"),
+            60_000,
+        ));
+    }
     let details = details(url, 8_000, 1_500)?;
     let diff = gh(&["pr", "diff", url]).unwrap_or_else(|error| format!("(diff 없음: {error})"));
     Ok(format!(
@@ -254,7 +329,7 @@ pub fn read(url: &str) -> Result<String, String> {
 fn cut(text: &str, limit: usize) -> String {
     match text.char_indices().nth(limit) {
         Some((end, _)) => format!(
-            "{}\n(앞 {limit}자만 표시. 나머지는 gh로 읽으세요.)",
+            "{}\n(앞 {limit}자만 표시. 나머지는 read_pull_request의 file이나 read_code로 읽으세요.)",
             &text[..end]
         ),
         None => text.to_owned(),
@@ -352,6 +427,21 @@ mod tests {
             "https://example.com/acme/app/pull/12",
         ] {
             assert!(api_path(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn code_is_read_from_the_named_repository_only() {
+        assert_eq!(
+            code_path("acme/app", "/src/한 글?.ts", Some("feat/a&b")).unwrap(),
+            "repos/acme/app/contents/src/%ED%95%9C%20%EA%B8%80%3F.ts?ref=feat%2Fa%26b"
+        );
+        assert_eq!(
+            code_path("acme/app", "../../../user", None).unwrap(),
+            "repos/acme/app/contents/user"
+        );
+        for repository in ["acme", "acme/app/x", "../app", "acme/app?x", ""] {
+            assert!(code_path(repository, "a", None).is_err(), "{repository}");
         }
     }
 

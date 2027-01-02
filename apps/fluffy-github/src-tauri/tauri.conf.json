@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "fluffy-github", "width": 1360, "height": 860, "minWidth": 960, "minHeight": 560 }
+      { "title": "fluffy-github", "width": 1360, "height": 860, "minWidth": 960, "minHeight": 560, "backgroundThrottling": "disabled" }
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://private-user-images.githubusercontent.com https://camo.githubusercontent.com; connect-src ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:*"

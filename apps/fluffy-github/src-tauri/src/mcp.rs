@@ -41,6 +41,38 @@ struct Target {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct Read {
+    /// The pull request's URL, as listed.
+    url: String,
+    /// The path of one changed file, for its part of the diff only.
+    #[serde(default)]
+    file: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Code {
+    /// "owner/name".
+    repository: String,
+    /// A file or a folder, from the root. Empty for the root.
+    #[serde(default)]
+    path: String,
+    /// A branch or a commit. The default branch if left out; for a pull request's own code, its branch.
+    #[serde(default, rename = "ref")]
+    at: Option<String>,
+    /// The first line to read, to go on with a file that was cut.
+    #[serde(default)]
+    from_line: usize,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Search {
+    /// "owner/name".
+    repository: String,
+    /// Words that the file contains, as in GitHub's code search.
+    text: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct SortItem {
     url: String,
     group: Group,
@@ -95,6 +127,15 @@ fn text(text: impl Into<String>) -> CallToolResult {
 
 fn failure(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message.into())])
+}
+
+/// For what waits on `gh`.
+async fn answer(read: impl FnOnce() -> Result<String, String> + Send + 'static) -> CallToolResult {
+    match tauri::async_runtime::spawn_blocking(read).await {
+        Ok(Ok(found)) => text(found),
+        Ok(Err(error)) => failure(error),
+        Err(error) => failure(error.to_string()),
+    }
 }
 
 /// One pull request per line: the whole list has to fit in one tool answer.
@@ -188,9 +229,9 @@ impl Tools {
     }
 
     #[tool(
-        description = "Read one listed pull request: description, changed files, checks, reviews, comments and diff. Long parts are cut."
+        description = "Read one listed pull request: description, changed files, checks, reviews, comments and diff. Long parts are cut; `file` gives the diff of one file."
     )]
-    async fn read_pull_request(&self, Parameters(args): Parameters<Target>) -> CallToolResult {
+    async fn read_pull_request(&self, Parameters(args): Parameters<Read>) -> CallToolResult {
         if !self.app.state::<Store>().contains(&args.url) {
             return failure("리뷰 요청 목록에 없는 PR입니다.");
         }
@@ -198,13 +239,31 @@ impl Tools {
         let read = move || {
             // Before the diff: a commit pushed in between then counts as newer than what was read.
             app.state::<Store>().agent_reads(&github::pull(&args.url)?);
-            github::read(&args.url)
+            github::read(&args.url, args.file.as_deref())
         };
-        match tauri::async_runtime::spawn_blocking(read).await {
-            Ok(Ok(found)) => text(found),
-            Ok(Err(error)) => failure(error),
-            Err(error) => failure(error.to_string()),
-        }
+        answer(read).await
+    }
+
+    #[tool(
+        description = "Read a file, or list a folder, of a GitHub repository at a branch or commit. Works without a local copy and without `gh`. Long files are cut; go on with `from_line`."
+    )]
+    async fn read_code(&self, Parameters(args): Parameters<Code>) -> CallToolResult {
+        answer(move || {
+            github::code(
+                &args.repository,
+                &args.path,
+                args.at.as_deref(),
+                args.from_line,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Find the files of a GitHub repository that contain a text, on its default branch. Works without a local copy and without `gh`."
+    )]
+    async fn search_code(&self, Parameters(args): Parameters<Search>) -> CallToolResult {
+        answer(move || github::search_code(&args.repository, &args.text)).await
     }
 
     #[tool(

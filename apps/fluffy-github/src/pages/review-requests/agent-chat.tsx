@@ -1,15 +1,12 @@
 import { IconButton, Select } from "@yoophi/app-kit-react";
 import { agentState, separateDirectives, type Agent, type Mention } from "@yoophi/workbench-agent-chat";
-import { AgentThread, sendOnEnter, useAutosize, type MentionProps } from "@yoophi/workbench-agent-chat/ui";
+import { AgentThread, sendOnEnter, useAutosize } from "@yoophi/workbench-agent-chat/ui";
 import { ArrowUp, GitPullRequest, SquarePen, Wrench, X } from "lucide-react";
-import { useRef, useState, type KeyboardEvent } from "react";
-import { notePattern } from "../../features/agent-chat";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { chatRows, notePattern } from "../../features/agent-chat";
+import { ChatRows, PullMention } from "./chat-rows";
 import { Markdown } from "./markdown";
 import { recall, remember } from "./prompts";
-
-function PullMention({ mention }: MentionProps) {
-  return <span className="agent-mention"><GitPullRequest size={12} aria-hidden="true" /><span>{mention.title}</span></span>;
-}
 
 const toolsKey = "fluffy-github.tools";
 const promptsKey = "fluffy-github.prompts";
@@ -25,6 +22,9 @@ export function AgentChat({ agent, attached, detach, restart, openPull }: {
   const recalled = useRef({ at: prompts.length, draft: "" });
   const input = useRef<HTMLTextAreaElement>(null);
   const { session } = agent;
+  // After a stop, until the next session tells the conversation again.
+  const told = !!session?.events.some(({ event }) => event.type === "userMessage");
+  const earlier = useMemo(() => told ? [] : chatRows({ sessions: agent.sessions, queue: [] }), [told, agent.sessions.length]);
   useAutosize(input, draft);
 
   async function send() {
@@ -72,7 +72,8 @@ export function AgentChat({ agent, attached, detach, restart, openPull }: {
       <AgentThread agent={agent} intro={notePattern} showTools={showTools} Mention={PullMention}
         answer={text => <Markdown text={separateDirectives(text)} openPull={openPull} />}
         toolsUnavailable="이 에이전트는 앱의 목록과 문서를 고칠 수 없습니다. 다른 에이전트를 고르세요.">
-        {!session && !agent.queue.length && <p className="agent-thread-note">분류, 문서, 리뷰 초안을 맡기거나 바로 물어보세요. 승인과 댓글은 확인을 받은 뒤에만 올립니다.</p>}
+        <ChatRows rows={earlier} openPull={openPull} />
+        {!session && !agent.queue.length && !earlier.length && <p className="agent-thread-note">분류, 문서, 리뷰 초안을 맡기거나 바로 물어보세요. 승인과 댓글은 확인을 받은 뒤에만 올립니다.</p>}
       </AgentThread>
       {agent.error && <p className="error" role="alert">{agent.error}</p>}
       <form className="chat-input" onSubmit={event => { event.preventDefault(); void send(); }}>

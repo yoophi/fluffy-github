@@ -1,7 +1,8 @@
 //! The list and the documents for the user's phone: a page and a small API on 127.0.0.1 that Cloudflare Tunnel
 //! brings to a public address behind Cloudflare Access. Access does the login; every request must carry the token
 //! Access signed for it, and it is verified here again, so a mistake in the tunnel's settings opens nothing.
-//! Nothing here writes to GitHub or takes text for the agent.
+//! Nothing here writes to GitHub. Text for the agent is taken only while the user allows the chat, and the window
+//! hands it to an agent that has no login to GitHub (`phone_environment`).
 
 use crate::{
     github::PullRequest,
@@ -37,6 +38,8 @@ use web_push_native::{
 pub const PORT: u16 = 1431;
 /// Each one costs the user's agent plan.
 const MOST_JOBS: usize = 5;
+const MOST_MESSAGES: usize = 5;
+const LONGEST_MESSAGE: usize = 4_000;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -50,6 +53,8 @@ pub struct Config {
     pub audience: String,
     /// The only one who may look.
     pub email: String,
+    /// The phone also sees the agent's conversation and writes in it.
+    pub chat: bool,
 }
 
 impl Config {
@@ -65,6 +70,7 @@ impl Config {
             team: bare(&self.team).replace(".cloudflareaccess.com", ""),
             audience: self.audience.trim().into(),
             email: self.email.trim().into(),
+            chat: self.chat,
         };
         let name = |text: &str, more: &str| {
             let fits = |c: char| c.is_ascii_alphanumeric() || more.contains(c);
@@ -97,6 +103,7 @@ pub struct Remote {
     running: Mutex<Option<oneshot::Sender<()>>>,
     keys: tokio::sync::Mutex<Keys>,
     jobs: Mutex<Jobs>,
+    chat: Mutex<Chat>,
     /// Held while the devices on disk are changed.
     devices: Mutex<()>,
     log: Mutex<()>,
@@ -256,6 +263,7 @@ fn router(app: AppHandle, remote: Arc<Remote>) -> Router {
         .route("/api/state", get(state))
         .route("/api/document", get(document))
         .route("/api/jobs", post(ask))
+        .route("/api/chat", get(chat).post(write).delete(stop))
         .route("/api/devices", post(add_device).delete(forget_device))
         .fallback(get(page))
         .with_state(app)
@@ -281,7 +289,9 @@ async fn guard(
         Err(_) => StatusCode::FORBIDDEN.into_response(),
     };
     let status = response.status();
-    if uri.path().starts_with("/api/") || status == StatusCode::FORBIDDEN {
+    // The phone asks every few seconds whether the conversation went on.
+    let nothing_new = method == Method::GET && status == StatusCode::NO_CONTENT;
+    if uri.path().starts_with("/api/") && !nothing_new || status == StatusCode::FORBIDDEN {
         let now = chrono::DateTime::<chrono::Utc>::from(SystemTime::now());
         let now = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         remote.log(
@@ -328,6 +338,7 @@ struct Shown {
     jobs: Vec<Job>,
     devices: Vec<Device>,
     push_key: String,
+    chat: bool,
 }
 
 async fn state(Shared(app): Shared<AppHandle>) -> Result<Json<Shown>, StatusCode> {
@@ -338,6 +349,7 @@ async fn state(Shared(app): Shared<AppHandle>) -> Result<Json<Shown>, StatusCode
         jobs,
         devices: store.load("devices").map_err(failed)?,
         push_key: public_key(&push_key(&store).map_err(failed)?),
+        chat: chat_is_on(&app).is_ok(),
     }))
 }
 
@@ -458,7 +470,208 @@ pub fn end_remote_jobs(app: AppHandle, remote: State<Arc<Remote>>, asked: bool) 
         for url in urls {
             tell(&app, "문서가 저장되지 않음", &url, false);
         }
+        if remote.chat.lock().unwrap().answered() {
+            tell(&app, "에이전트가 답했습니다", "", false);
+        }
     }
+}
+
+/// The conversation as the window last showed it, and what the phone wrote that the window has not taken yet.
+// shortcut: kept in memory like the jobs.
+#[derive(Default)]
+struct Chat {
+    /// Grows with every change, also over a restart of the app.
+    version: i64,
+    shown: serde_json::Value,
+    waiting: Vec<Message>,
+    /// The phone wrote something, so it is told about the answer.
+    due: bool,
+    /// When the phone last looked. While the user reads the chat, a notification tells nothing new.
+    read: Option<Instant>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Message {
+    id: i64,
+    text: String,
+    /// The pull request it is about.
+    url: Option<String>,
+    /// The agent could not be asked. It is not tried again on its own.
+    failed: bool,
+}
+
+impl Chat {
+    fn changed(&mut self) -> i64 {
+        self.version = chrono::Utc::now().timestamp_millis().max(self.version + 1);
+        self.version
+    }
+
+    /// False when too many wait.
+    fn add(&mut self, text: String, url: Option<String>) -> bool {
+        if self
+            .waiting
+            .iter()
+            .filter(|message| !message.failed)
+            .count()
+            >= MOST_MESSAGES
+        {
+            return false;
+        }
+        // The user saw that they failed.
+        self.waiting.retain(|message| !message.failed);
+        let id = self.changed();
+        self.waiting.push(Message {
+            id,
+            text,
+            url,
+            failed: false,
+        });
+        true
+    }
+
+    /// Whether to tell the phone that the agent is done with what it wrote.
+    fn answered(&mut self) -> bool {
+        let reading = |at: Instant| at.elapsed() < Duration::from_secs(10);
+        std::mem::take(&mut self.due) && !self.read.is_some_and(reading)
+    }
+
+    fn next(&self) -> Option<Message> {
+        self.waiting.iter().find(|message| !message.failed).cloned()
+    }
+
+    fn handed(&mut self, id: i64, sent: bool) {
+        self.changed();
+        if sent {
+            self.due = true;
+            self.waiting.retain(|message| message.id != id);
+        }
+        for message in self.waiting.iter_mut().filter(|message| message.id == id) {
+            message.failed = true;
+        }
+    }
+
+    /// True when the agent began to wait for an answer to what the phone wrote.
+    fn show(&mut self, shown: serde_json::Value) -> bool {
+        let asks = |shown: &serde_json::Value| {
+            let asking = shown["asking"].as_array();
+            asking.is_some_and(|asking| !asking.is_empty())
+        };
+        let began = self.due && asks(&shown) && !asks(&self.shown);
+        self.shown = shown;
+        self.changed();
+        began
+    }
+}
+
+fn chat_is_on(app: &AppHandle) -> Result<(), StatusCode> {
+    let remote = app.state::<Arc<Remote>>();
+    let on = remote.config.read().unwrap().chat;
+    on.then_some(()).ok_or(StatusCode::FORBIDDEN)
+}
+
+#[derive(Deserialize)]
+struct Seen {
+    #[serde(default)]
+    seen: i64,
+}
+
+async fn chat(
+    Shared(app): Shared<AppHandle>,
+    Query(Seen { seen }): Query<Seen>,
+) -> Result<Response, StatusCode> {
+    chat_is_on(&app)?;
+    let remote = app.state::<Arc<Remote>>();
+    let mut chat = remote.chat.lock().unwrap();
+    chat.read = Some(Instant::now());
+    if chat.version == seen {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let answer = serde_json::json!({
+        "version": chat.version, "shown": chat.shown, "waiting": chat.waiting,
+    });
+    Ok(Json(answer).into_response())
+}
+
+#[derive(Deserialize)]
+struct Written {
+    text: String,
+    url: Option<String>,
+}
+
+async fn write(
+    Shared(app): Shared<AppHandle>,
+    Json(Written { text, url }): Json<Written>,
+) -> Result<StatusCode, StatusCode> {
+    chat_is_on(&app)?;
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > LONGEST_MESSAGE {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let store = app.state::<Store>();
+    if url.as_ref().is_some_and(|url| !store.contains(url)) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let remote = app.state::<Arc<Remote>>();
+    if !remote.chat.lock().unwrap().add(text.into(), url) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    let _ = app.emit("remote-job", ());
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn stop(Shared(app): Shared<AppHandle>) -> Result<StatusCode, StatusCode> {
+    chat_is_on(&app)?;
+    app.state::<Arc<Remote>>().chat.lock().unwrap().due = false;
+    let _ = app.emit("remote-stop", ());
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// The next message of the phone, with the pull request it is about.
+#[tauri::command(async)]
+pub fn next_remote_message(
+    store: State<Store>,
+    remote: State<Arc<Remote>>,
+) -> Result<Option<(Message, Option<Row>)>, String> {
+    let next = remote.chat.lock().unwrap().next();
+    let Some(message) = next.filter(|_| remote.config.read().unwrap().chat) else {
+        return Ok(None);
+    };
+    let mut rows = store.rows()?;
+    rows.retain(|row| Some(&row.pull.url) == message.url.as_ref());
+    Ok(Some((message, rows.pop())))
+}
+
+/// The window handed the message to the agent, or could not.
+#[tauri::command]
+pub fn end_remote_message(remote: State<Arc<Remote>>, id: i64, sent: bool) {
+    remote.chat.lock().unwrap().handed(id, sent);
+}
+
+/// The window shows the phone its conversation.
+#[tauri::command]
+pub fn show_chat(app: AppHandle, remote: State<Arc<Remote>>, chat: serde_json::Value) {
+    if remote.chat.lock().unwrap().show(chat) {
+        tell(&app, "Mac에서 확인이 필요합니다", "", false);
+    }
+}
+
+/// For an agent that works for the phone: `gh` and `git` find no login, whatever the agent's own settings allow.
+/// The agent reads GitHub with the tools of this app instead.
+#[tauri::command]
+pub fn phone_environment() -> std::collections::BTreeMap<&'static str, &'static str> {
+    [
+        // `gh` takes this over the login it keeps.
+        ("GH_TOKEN", "blocked"),
+        ("GIT_SSH_COMMAND", "false"),
+        ("GIT_ASKPASS", "false"),
+        ("SSH_ASKPASS", "false"),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        // An empty helper takes out those named before it.
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "credential.helper"),
+        ("GIT_CONFIG_VALUE_0", ""),
+    ]
+    .into()
 }
 
 /// A browser that gets notifications.
@@ -589,7 +802,7 @@ pub fn tell_requests(app: &AppHandle, came: &[PullRequest]) {
     }
 }
 
-/// A notification. Others can see the phone's locked screen, so it names the pull request by its number only.
+/// A notification. Without an address it is about the chat. Others can see the phone's locked screen, so it names the pull request by its number only.
 fn notification(title: &str, url: &str) -> String {
     let parts: Vec<_> = url.split('/').collect();
     let body = match parts[..] {
@@ -702,6 +915,7 @@ mod tests {
             team: "acme".into(),
             audience: "aud1".into(),
             email: "me@example.com".into(),
+            chat: false,
         }
     }
 
@@ -835,6 +1049,61 @@ mod tests {
             .iter()
             .all(|url| jobs.add((*url).into())));
         assert!(!jobs.add("g".into()));
+    }
+
+    #[test]
+    fn messages_wait_their_turn_and_a_failed_one_is_not_sent_again() {
+        let mut chat = Chat::default();
+        for text in ["1", "2", "3", "4", "5"] {
+            assert!(chat.add(text.into(), None));
+        }
+        assert!(!chat.add("6".into(), None));
+        let (first, before) = (chat.next().unwrap(), chat.version);
+        chat.handed(first.id, true);
+        assert!(chat.due && chat.version > before);
+        let second = chat.next().unwrap();
+        assert_eq!((&*first.text, &*second.text), ("1", "2"));
+        chat.handed(second.id, false);
+        assert!(chat.waiting[0].failed);
+        assert_eq!(chat.next().unwrap().text, "3");
+        assert!(chat.add("6".into(), None) && chat.waiting.iter().all(|message| !message.failed));
+    }
+
+    #[test]
+    fn the_phone_is_told_once_that_the_agent_waits_and_only_for_its_own_message() {
+        let mut chat = Chat::default();
+        let asks = || json!({ "asking": ["gh pr merge"] });
+        assert!(!chat.show(asks()));
+        chat.show(json!({ "asking": [] }));
+        chat.due = true;
+        assert!(chat.show(asks()) && !chat.show(asks()));
+        assert!(chat.answered() && !chat.answered());
+        (chat.due, chat.read) = (true, Some(Instant::now()));
+        assert!(!chat.answered(), "the user is reading it");
+    }
+
+    #[test]
+    fn an_agent_for_the_phone_finds_no_login_to_github() {
+        let run = |program: &str, args: &[&str]| {
+            let dir = tempfile::tempdir().unwrap();
+            let config = dir.path().join("gitconfig");
+            let helper =
+                "[credential \"https://github.com\"]\n\thelper = \"!echo password=secret #\"\n";
+            fs::write(&config, helper).unwrap();
+            let asked = dir.path().join("asked");
+            fs::write(&asked, "protocol=https\nhost=github.com\nusername=me\n\n").unwrap();
+            let run = Command::new(program)
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", &config)
+                .envs(phone_environment())
+                .stdin(fs::File::open(asked).unwrap())
+                .output()
+                .unwrap();
+            (run.status.success(), String::from_utf8(run.stdout).unwrap())
+        };
+        let (found, text) = run("git", &["credential", "fill"]);
+        assert!(!found && !text.contains("secret"));
+        assert!(!run("git", &["ls-remote", "git@github.com:acme/app.git"]).0);
     }
 
     #[test]

@@ -7,7 +7,8 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, ChevronsDownUp
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { ago, approvedByMe, canApprove, clock, filters, groupings, inGroup, inPeriod, matches, periods, sections, status, statuses, type Filter, type Grouping, type Period, type PullRequest, type Status } from "../../entities/pull-request";
 import { bodyImages } from "../../entities/pull-request/images";
-import { useReviewAgent } from "../../features/agent-chat";
+import { agentState } from "@yoophi/workbench-agent-chat";
+import { chatRows, fromPhone, phoneSetup, useReviewAgent } from "../../features/agent-chat";
 import { AgentChat } from "./agent-chat";
 import { ApproveDialog } from "./approve-dialog";
 import { due, loadAutomatic, saveAutomatic, tasks } from "./automatic";
@@ -32,6 +33,9 @@ const refreshEvery = 5 * 60_000;
 
 /** The agent looks idle for a moment between two messages. */
 const idleFor = 5_000;
+
+/** How often the phone is shown the conversation while it goes on. */
+const showEvery = 1_000;
 
 const widthKey = (panel: "list" | "chat") => `fluffy-github.${panel}-width`;
 const savedWidth = (panel: "list" | "chat", otherwise: number) => `${Number(localStorage.getItem(widthKey(panel))) || otherwise}px`;
@@ -82,9 +86,14 @@ export function ReviewRequests() {
   const [settings, setSettings] = useState(false);
   const [conversation, setConversation] = useState(0);
   const agent = useReviewAgent(conversation);
+  const latest = useRef(agent);
+  latest.current = agent;
   /** Counts what the phone asked for, to look at it again. */
   const [asked, setAsked] = useState(0);
+  const look = () => setAsked(asked => asked + 1);
   const handing = useRef(false);
+  const idleSince = useRef(0);
+  const shownChat = useRef({ at: 0, text: "" });
 
   async function refresh() {
     setLoading(true);
@@ -108,7 +117,8 @@ export function ReviewRequests() {
       listen<PullRequest[]>("rows", event => setPulls(event.payload)),
       // The agent picked some. A filter must not hide what it picked.
       listen<string[]>("select", event => { setChecked(new Set(event.payload)); setOnlyChecked(true); }),
-      listen("remote-job", () => setAsked(asked => asked + 1)),
+      listen("remote-job", look),
+      listen("remote-stop", () => latest.current.stop()),
     ];
     return () => stops.forEach(stop => void stop.then(off => off()));
   }, []);
@@ -145,24 +155,52 @@ export function ReviewRequests() {
     })();
   }, [loading, ready]);
 
-  // Hands the agent the documents the phone asked for. Those of the last time are over by then, written or not.
+  useEffect(() => { if (idle) idleSince.current = Date.now(); }, [idle]);
+
+  // Hands the agent the documents the phone asked for, or its next message. Those of the last time are over by then, written or not.
   useEffect(() => {
     if (loading || !idle) return;
     const timer = setTimeout(async () => {
-      if (handing.current) return;
+      if (handing.current) return void setTimeout(look, showEvery);
       handing.current = true;
+      // One at a time: the next one waits for the session this one may start.
+      const submit = async (text: string, about: PullRequest[]) => latest.current.submit(fromPhone + text, about.map(mention), await phoneSetup());
       try {
         await invoke("end_remote_jobs", { asked: true });
         const about = await invoke<PullRequest[]>("take_remote_jobs");
-        if (about.length && !(await agent.submit("(핸드폰에서 요청) 이 PR을 읽고 문서로 만들어 줘.", about.map(mention)))) await invoke("end_remote_jobs", { asked: false });
+        if (about.length) {
+          if (!(await submit("이 PR을 읽고 문서로 만들어 줘.", about))) await invoke("end_remote_jobs", { asked: false });
+          return;
+        }
+        const next = await invoke<[{ id: number; text: string }, PullRequest | null] | null>("next_remote_message");
+        if (!next) return;
+        const [{ id, text }, pull] = next;
+        const sent = await submit(text, pull ? [pull] : []);
+        await invoke("end_remote_message", { id, sent });
+        if (!sent) look();
       } catch (reason) {
         setError(String(reason));
       } finally {
         handing.current = false;
       }
-    }, idleFor);
+    }, Math.max(0, idleSince.current + idleFor - Date.now()));
     return () => clearTimeout(timer);
   }, [loading, idle, asked]);
+
+  // Shows the phone the conversation. After every render, as an answer arrives in pieces.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const chat = {
+        rows: chatRows(agent).slice(-50), asking: agent.asking.map(({ title }) => title),
+        busy: !idle && ready, state: agentState(agent), error: agent.error,
+      };
+      const text = JSON.stringify(chat);
+      if (text === shownChat.current.text) return;
+      shownChat.current = { at: Date.now(), text };
+      void invoke("show_chat", { chat });
+    }, Math.max(0, shownChat.current.at + showEvery - Date.now()));
+    return () => clearTimeout(timer);
+  });
 
   const searched = pulls.filter(pull => matches(pull, query) && inPeriod(pull, period, from, to));
   const found = searched.filter(pull => !wanted || status(pull) === wanted);
